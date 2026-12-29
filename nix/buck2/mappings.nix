@@ -54,12 +54,22 @@ in
         rule = "system_go_toolchain";
         load = "@prelude//toolchains/go:system_go_toolchain.bzl";
         visibility = [ "PUBLIC" ];
+        # A store path, not "go" from PATH: the toolchain then enters the key
+        # of every Go action, and a toolchain bump changes it.
+        dynamicAttrs = registry: {
+          go = "${tool registry "go"}/bin/go";
+        };
       }
       {
         name = "go_bootstrap";
         rule = "system_go_bootstrap_toolchain";
         load = "@prelude//toolchains/go:system_go_bootstrap_toolchain.bzl";
         visibility = [ "PUBLIC" ];
+        # A store path, not "go" from PATH: the toolchain then enters the key
+        # of every Go action, and a toolchain bump changes it.
+        dynamicAttrs = registry: {
+          go = "${tool registry "go"}/bin/go";
+        };
       }
     ];
     # Go needs python for bootstrap scripts and cxx for linking
@@ -229,12 +239,22 @@ in
         rule = "system_go_toolchain";
         load = "@prelude//toolchains/go:system_go_toolchain.bzl";
         visibility = [ "PUBLIC" ];
+        # A store path, not "go" from PATH: the toolchain then enters the key
+        # of every Go action, and a toolchain bump changes it.
+        dynamicAttrs = registry: {
+          go = "${tool registry "go-toolchain"}/bin/go";
+        };
       }
       {
         name = "go_bootstrap";
         rule = "system_go_bootstrap_toolchain";
         load = "@prelude//toolchains/go:system_go_bootstrap_toolchain.bzl";
         visibility = [ "PUBLIC" ];
+        # A store path, not "go" from PATH: the toolchain then enters the key
+        # of every Go action, and a toolchain bump changes it.
+        dynamicAttrs = registry: {
+          go = "${tool registry "go-toolchain"}/bin/go";
+        };
       }
     ];
     implicitDependencies = [

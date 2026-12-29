@@ -354,6 +354,30 @@
                   // args
                 );
               goCell = toolchainsCell { declaredToolchains.go = { }; };
+              goToolchainCell = toolchainsCell { declaredToolchains.go-toolchain = { }; };
+              # Both Go targets of a cell run `go` from the registry entry
+              runsGoByStorePath =
+                entry: cell:
+                lib.all
+                  (
+                    rule:
+                    lib.hasInfix ''
+                      ${rule.rule}(
+                          name = "${rule.name}",
+                          visibility = ["PUBLIC"],
+                          go = "/nix/store/stand-in-${entry}/bin/go",
+                      )'' cell.buckFile
+                  )
+                  [
+                    {
+                      rule = "system_go_toolchain";
+                      name = "go";
+                    }
+                    {
+                      rule = "system_go_bootstrap_toolchain";
+                      name = "go_bootstrap";
+                    }
+                  ];
               mdbookCell = toolchainsCell {
                 mappings = import ./nix/buck2/mappings.nix {
                   inherit lib;
@@ -493,6 +517,9 @@
               "cxx"
               "genrule"
             ]) "toolchains cell: go brings ${toString goCell.toolchains}, not go, python, cxx and genrule";
+            assert lib.assertMsg (
+              runsGoByStorePath "go" goCell && runsGoByStorePath "go-toolchain" goToolchainCell
+            ) "toolchains cell: a Go toolchain doesn't run its registry entry's go by store path";
             assert lib.assertMsg (builtins.elem "lld" goCell.runtimeDeps)
               "toolchains cell: cxx's actions don't get lld on PATH";
             assert lib.assertMsg (lib.hasInfix ''"${preprocessor}/bin"'' mdbookCell.buckFile)

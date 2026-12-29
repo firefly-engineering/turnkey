@@ -34,7 +34,7 @@ every other `*-cell`.
       load = "@prelude//toolchains/go:system_go_toolchain.bzl";
       visibility = [ "PUBLIC" ];
       dynamicAttrs = registry: {
-        go_binary = "${registry.go}/bin/go";
+        go = "${tool registry "go"}/bin/go";
       };
     }];
     implicitDependencies = [ "python" "cxx" ];
