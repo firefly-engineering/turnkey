@@ -393,6 +393,16 @@
                       default_edition = "2021",
                       rustdoc = "/nix/store/stand-in-${entry}/bin/rustdoc",
                   )'' cell.buckFile;
+              # With the cell package's firstExisting standing in as "the
+              # last candidate", the Rust target's clippy-driver is the
+              # clippy entry's: it is a candidate after the entry's own
+              clippyFallbackCell = toolchainsCell {
+                declaredToolchains.rust = { };
+                mappings = import ./nix/buck2/mappings.nix {
+                  inherit lib;
+                  firstExisting = _name: lib.last;
+                };
+              };
               mdbookCell = toolchainsCell {
                 mappings = import ./nix/buck2/mappings.nix {
                   inherit lib;
@@ -538,6 +548,9 @@
             assert lib.assertMsg (
               runsRustByStorePath "rust" rustCell && runsRustByStorePath "rust-toolchain" rustToolchainCell
             ) "toolchains cell: a Rust toolchain doesn't run its registry entry's tools by store path";
+            assert lib.assertMsg
+              (lib.hasInfix ''clippy_driver = "/nix/store/stand-in-clippy/bin/clippy-driver"'' clippyFallbackCell.buckFile)
+              "toolchains cell: the Rust toolchain's clippy-driver can't come from the clippy registry entry";
             assert lib.assertMsg (builtins.elem "lld" goCell.runtimeDeps)
               "toolchains cell: cxx's actions don't get lld on PATH";
             assert lib.assertMsg (lib.hasInfix ''"${preprocessor}/bin"'' mdbookCell.buckFile)

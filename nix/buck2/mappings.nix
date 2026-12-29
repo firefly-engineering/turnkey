@@ -19,6 +19,11 @@
   lib,
   # Packages whose bin/ mdbook runs preprocessors from (buck2.mdbook.preprocessors)
   mdbookPreprocessors ? [ ],
+  # name -> candidate paths -> the path of the first candidate that exists.
+  # Whether a package holds a file is known only once it is built, so the
+  # cell package (toolchains-cell-package.nix) answers with a derivation;
+  # the default takes the first candidate unseen.
+  firstExisting ? (_name: candidates: builtins.head candidates),
 }:
 
 let
@@ -51,7 +56,12 @@ let
     {
       compiler = "${bin}/rustc";
       rustdoc = "${bin}/rustdoc";
-      clippy_driver = "${bin}/clippy-driver";
+      # A plain rustc package (nixpkgs' rustc) has no clippy-driver: it is
+      # the registry's separate clippy entry, built from the same compiler.
+      clippy_driver = firstExisting "clippy-driver" (
+        [ "${bin}/clippy-driver" ]
+        ++ lib.optional (registry ? clippy) "${registry.clippy}/bin/clippy-driver"
+      );
     };
 in
 {

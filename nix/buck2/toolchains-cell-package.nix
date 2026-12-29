@@ -25,9 +25,31 @@
 
 let
   mappings = import ./mappings.nix {
-    inherit lib;
+    inherit lib firstExisting;
     mdbookPreprocessors = buck2.mdbook.preprocessors;
   };
+
+  # A link to the first candidate that exists, for a tool that registry
+  # entries hold in different packages. Its path is still a store path that
+  # changes with the tool, so it keys the actions that run it.
+  firstExisting =
+    name: candidates:
+    let
+      link = pkgs.runCommand "turnkey-${name}" { } ''
+        for candidate in ${lib.escapeShellArgs candidates}; do
+          if [ -x "$candidate" ]; then
+            mkdir -p $out/bin
+            ln -s "$candidate" $out/bin/${name}
+            exit 0
+          fi
+        done
+        echo "turnkey: the Buck2 toolchains need ${name}, and no registry entry has it. Looked for:" >&2
+        printf '  %s\n' ${lib.escapeShellArgs candidates} >&2
+        echo "Use a registry entry whose package has it." >&2
+        exit 1
+      '';
+    in
+    "${link}/bin/${name}";
 
   # Toolchain declarations (name -> spec, e.g. { version = "3"; }) from the declaration file
   declaredToolchains =
