@@ -15,7 +15,9 @@ rustdeps-gen = {}
 
 Buck2 runs `rustc`, `rustdoc` and `clippy-driver` from the `rust` (or
 `rust-toolchain`) registry entry, by store path. If you replace that entry, its
-package needs all three in `bin/`.
+package needs `rustc` and `rustdoc` in `bin/`. `clippy-driver` comes from the
+same package when it has one, and from the `clippy` registry entry otherwise;
+that entry must be built from the same compiler.
 
 Enable Rust dependencies in `flake.nix`:
 
