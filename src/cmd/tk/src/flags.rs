@@ -29,6 +29,8 @@ pub enum Parsed<'a, S> {
     Rest(&'a [S]),
     /// `--help` or `-h`: tk prints its help and exits 0
     Help,
+    /// `--version` or `-V`: tk prints its version and exits 0
+    Version,
 }
 
 /// Why [`Flags::rule_args`] stopped
@@ -56,6 +58,7 @@ impl Flags {
                 "--dry-run" | "-n" => self.dry_run = true,
                 "--quiet" | "-q" => self.quiet = true,
                 "--help" | "-h" => return Parsed::Help,
+                "--version" | "-V" => return Parsed::Version,
                 // Not a tk flag: done
                 _ => break,
             }
@@ -78,7 +81,10 @@ impl Flags {
             match self.parse(&[arg]) {
                 Parsed::Help => return Err(RuleArgsError::Help),
                 Parsed::Rest([]) => {}
-                Parsed::Rest(_) => return Err(RuleArgsError::UnknownFlag(arg.to_string())),
+                // --version counts only before the subcommand
+                Parsed::Version | Parsed::Rest(_) => {
+                    return Err(RuleArgsError::UnknownFlag(arg.to_string()));
+                }
             }
         }
         Ok(rules)
@@ -122,6 +128,22 @@ mod tests {
             assert_eq!(Flags::default().parse(&["-v", help, "build"]), Parsed::Help);
         }
         assert_eq!(Flags::default().parse::<&str>(&[]), Parsed::Rest(&[][..]));
+    }
+
+    #[test]
+    fn parses_the_version_flags() {
+        for version in ["--version", "-V"] {
+            for args in [&[version][..], &["-v", version, "build"]] {
+                assert_eq!(Flags::default().parse(args), Parsed::Version);
+            }
+            // After the subcommand, the flag isn't tk's
+            let args = ["build", version];
+            assert_eq!(Flags::default().parse(&args), Parsed::Rest(&args[..]));
+            assert_eq!(
+                Flags::default().rule_args(&[version]),
+                Err(RuleArgsError::UnknownFlag(version.into()))
+            );
+        }
     }
 
     #[test]

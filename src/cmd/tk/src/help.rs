@@ -23,6 +23,8 @@ tk-specific flags (must come before subcommand):
   -n                Same as --dry-run
   --help            Show this help
   -h                Same as --help
+  --version         Print tk's version
+  -V                Same as --version
 
 tk-specific subcommands:
   sync [rule...]   Regenerate stale dependency files (every deps rule, or the named ones)
