@@ -378,6 +378,21 @@
                       name = "go_bootstrap";
                     }
                   ];
+              rustCell = toolchainsCell { declaredToolchains.rust = { }; };
+              rustToolchainCell = toolchainsCell { declaredToolchains.rust-toolchain = { }; };
+              # The Rust target of a cell runs all three tools from the
+              # registry entry
+              runsRustByStorePath =
+                entry: cell:
+                lib.hasInfix ''
+                  system_rust_toolchain(
+                      name = "rust",
+                      visibility = ["PUBLIC"],
+                      clippy_driver = "/nix/store/stand-in-${entry}/bin/clippy-driver",
+                      compiler = "/nix/store/stand-in-${entry}/bin/rustc",
+                      default_edition = "2021",
+                      rustdoc = "/nix/store/stand-in-${entry}/bin/rustdoc",
+                  )'' cell.buckFile;
               mdbookCell = toolchainsCell {
                 mappings = import ./nix/buck2/mappings.nix {
                   inherit lib;
@@ -520,6 +535,9 @@
             assert lib.assertMsg (
               runsGoByStorePath "go" goCell && runsGoByStorePath "go-toolchain" goToolchainCell
             ) "toolchains cell: a Go toolchain doesn't run its registry entry's go by store path";
+            assert lib.assertMsg (
+              runsRustByStorePath "rust" rustCell && runsRustByStorePath "rust-toolchain" rustToolchainCell
+            ) "toolchains cell: a Rust toolchain doesn't run its registry entry's tools by store path";
             assert lib.assertMsg (builtins.elem "lld" goCell.runtimeDeps)
               "toolchains cell: cxx's actions don't get lld on PATH";
             assert lib.assertMsg (lib.hasInfix ''"${preprocessor}/bin"'' mdbookCell.buckFile)

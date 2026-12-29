@@ -40,6 +40,19 @@ let
       turnkey: the Buck2 toolchains need `${name}` from the registry, but it has no `${name}` entry.
       A toolchain can need it without declaring it: go, for example, implicitly depends on python and cxx (clang).
       Add `${name}` to turnkey.toolchains.registryExtensions, or to your registry if you replace it.'');
+
+  # Store paths, not the tools from PATH: the Rust version then enters the key
+  # of every Rust action, and a toolchain bump changes it.
+  rustTools =
+    entry: registry:
+    let
+      bin = "${tool registry entry}/bin";
+    in
+    {
+      compiler = "${bin}/rustc";
+      rustdoc = "${bin}/rustdoc";
+      clippy_driver = "${bin}/clippy-driver";
+    };
 in
 {
   # ==========================================================================
@@ -90,6 +103,7 @@ in
         attrs = {
           default_edition = "2021";
         };
+        dynamicAttrs = rustTools "rust";
       }
     ];
     # Rust needs CXX for linking and python for build scripts
@@ -223,6 +237,7 @@ in
         attrs = {
           default_edition = "2021";
         };
+        dynamicAttrs = rustTools "rust-toolchain";
       }
     ];
     implicitDependencies = [

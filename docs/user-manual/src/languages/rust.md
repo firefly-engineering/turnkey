@@ -13,6 +13,10 @@ cargo = {}
 rustdeps-gen = {}
 ```
 
+Buck2 runs `rustc`, `rustdoc` and `clippy-driver` from the `rust` (or
+`rust-toolchain`) registry entry, by store path. If you replace that entry, its
+package needs all three in `bin/`.
+
 Enable Rust dependencies in `flake.nix`:
 
 ```nix

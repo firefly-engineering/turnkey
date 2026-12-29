@@ -1,0 +1,47 @@
+rust: run the system Rust toolchain's tools by the paths they are given.
+
+Upstream's system_rust_toolchain runs `rustc`, `rustdoc` and `clippy-driver`
+from PATH. Nothing in an action's key then names the Rust version, so buck2
+reuses rlibs across toolchain bumps, and a remote worker without PATH can run
+no Rust action
+(docs/adr/0014-the-build-environment-stays-out-of-action-keys.md).
+
+The rule gets optional `compiler`, `rustdoc` and `clippy_driver` attributes,
+which turnkey's toolchains cell sets to store paths
+(nix/buck2/mappings.nix). Without them, each tool is looked up on PATH as
+before.
+
+--- a/toolchains/rust.bzl
++++ b/toolchains/rust.bzl
+@@ -40,9 +40,9 @@
+         DefaultInfo(),
+         RustToolchainInfo(
+             allow_lints = ctx.attrs.allow_lints,
+-            clippy_driver = RunInfo(args = ["clippy-driver"]),
++            clippy_driver = RunInfo(args = [ctx.attrs.clippy_driver]),
+             clippy_toml = ctx.attrs.clippy_toml[DefaultInfo].default_outputs[0] if ctx.attrs.clippy_toml else None,
+-            compiler = RunInfo(args = ["rustc"]),
++            compiler = RunInfo(args = [ctx.attrs.compiler]),
+             default_edition = ctx.attrs.default_edition,
+             panic_runtime = PanicRuntime("unwind"),
+             deny_lints = ctx.attrs.deny_lints,
+@@ -53,7 +53,7 @@
+             rustc_flags = ctx.attrs.rustc_flags,
+             rustc_target_triple = ctx.attrs.rustc_target_triple,
+             rustc_test_flags = ctx.attrs.rustc_test_flags,
+-            rustdoc = RunInfo(args = ["rustdoc"]),
++            rustdoc = RunInfo(args = [ctx.attrs.rustdoc]),
+             rustdoc_flags = ctx.attrs.rustdoc_flags,
+             warn_lints = ctx.attrs.warn_lints,
+         ),
+@@ -63,6 +63,10 @@
+     impl = _system_rust_toolchain_impl,
+     attrs = {
+         "allow_lints": attrs.list(attrs.string(), default = []),
++        # The tools to run: a store path enters action keys, a bare name is looked up on PATH
++        "clippy_driver": attrs.string(default = "clippy-driver"),
++        "compiler": attrs.string(default = "rustc"),
++        "rustdoc": attrs.string(default = "rustdoc"),
+         "clippy_toml": attrs.option(attrs.dep(providers = [DefaultInfo]), default = None),
+         "default_edition": attrs.option(attrs.string(), default = None),
+         "deny_lints": attrs.list(attrs.string(), default = []),
