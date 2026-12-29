@@ -75,6 +75,7 @@ load("@prelude//toolchains/go:system_go_toolchain.bzl", "system_go_toolchain")
 system_go_toolchain(
     name = "go",
     visibility = ["PUBLIC"],
+    go = "/nix/store/…/bin/go",
 )
 ```
 
@@ -105,7 +106,7 @@ Located at `nix/buck2/mappings.nix`:
       load = "@prelude//toolchains/go:system_go_toolchain.bzl";
       visibility = [ "PUBLIC" ];
       dynamicAttrs = registry: {
-        go_binary = "${registry.go}/bin/go";
+        go = "${tool registry "go"}/bin/go";
       };
     }];
     implicitDependencies = [ "python" "cxx" ];

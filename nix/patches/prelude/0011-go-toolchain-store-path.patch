@@ -1,0 +1,94 @@
+go: run the system Go toolchain's `go` by the path it is given.
+
+Upstream's system_go_toolchain and system_go_bootstrap_toolchain run `go`
+from PATH, and copy_goroot asks that `go` for the GOROOT it copies. Nothing
+in an action's key then names the Go version or the platform's Go, so buck2
+reuses a GOROOT copy and compile outputs across toolchain bumps, and a
+remote worker without PATH can run no Go action
+(docs/adr/0014-the-build-environment-stays-out-of-action-keys.md).
+
+Both rules get an optional `go` attribute, which turnkey's toolchains cell
+sets to a store path (nix/buck2/mappings.nix), and copy_goroot gets a `-go`
+flag that system_go_toolchain passes it. Given a path, copy_goroot also
+ignores an inherited GOROOT, which would otherwise pick the tree without
+entering the key. Without the attribute, `go` is looked up on PATH as before.
+
+--- a/toolchains/go/system_go_toolchain.bzl
++++ b/toolchains/go/system_go_toolchain.bzl
+@@ -35,7 +35,7 @@
+     go_os, go_arch = go_platform()
+ 
+     script_language = ScriptLanguage("bat" if go_os == "windows" else "sh")
+-    go = "go.exe" if go_os == "windows" else "go"
++    go = ctx.attrs.go or ("go.exe" if go_os == "windows" else "go")
+ 
+     go_root = ctx.actions.declare_output("goroot", dir = True, has_content_based_path = True)
+ 
+@@ -43,7 +43,7 @@
+     # Since we don't know the user's GOROOT location at analysis time, we copy it
+     # at build time. A symlink won't work because .project() requires a real directory.
+     # We use a Go binary for the copy as it's more portable than shell scripts.
+-    ctx.actions.run([ctx.attrs.copy_goroot[RunInfo], "-o", go_root.as_output()], category = "go_copy_goroot")
++    ctx.actions.run([ctx.attrs.copy_goroot[RunInfo], "-go", go, "-o", go_root.as_output()], category = "go_copy_goroot")
+ 
+     suffix = ".exe" if go_os == "windows" else ""
+     tool_prefix = "pkg/tool/{}_{}".format(go_os, go_arch)
+@@ -88,6 +88,8 @@
+       visibility = ["PUBLIC"],
+   )""",
+     attrs = {
++        # The `go` to run: a store path enters action keys, a bare name is looked up on PATH
++        "go": attrs.option(attrs.string(), default = None),
+         "allow_cache_upload": attrs.option(attrs.bool(), default = None),
+         "copy_goroot": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go/tools:copy_goroot")),
+         "gen_embedcfg": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go/tools:gen_embedcfg")),
+--- a/toolchains/go/system_go_bootstrap_toolchain.bzl
++++ b/toolchains/go/system_go_bootstrap_toolchain.bzl
+@@ -35,7 +35,7 @@
+     go_os, go_arch = go_platform()
+ 
+     script_language = ScriptLanguage("bat" if go_os == "windows" else "sh")
+-    go = "go.exe" if go_os == "windows" else "go"
++    go = ctx.attrs.go or ("go.exe" if go_os == "windows" else "go")
+ 
+     go_cmd = cmd_script(ctx.actions, "go", cmd_args(go), script_language)
+ 
+@@ -57,6 +57,8 @@
+       visibility = ["PUBLIC"],
+   )""",
+     attrs = {
++        # The `go` to run: a store path enters action keys, a bare name is looked up on PATH
++        "go": attrs.option(attrs.string(), default = None),
+         "go_wrapper": attrs.default_only(attrs.dep(providers = [RunInfo], default = "prelude//go_bootstrap/tools:go_wrapper_py")),
+     },
+     is_toolchain_rule = True,
+--- a/go/tools/copy_goroot.go
++++ b/go/tools/copy_goroot.go
+@@ -15,11 +15,13 @@
+ 	"log"
+ 	"os"
+ 	"os/exec"
++	"path/filepath"
+ 	"strings"
+ )
+ 
+ func main() {
+ 	output := flag.String("o", "", "Output file")
++	goBinary := flag.String("go", "go", "go binary whose GOROOT to copy")
+ 	flag.Parse()
+ 
+ 	if *output == "" {
+@@ -27,7 +29,12 @@
+ 		os.Exit(1)
+ 	}
+ 
+-	cmd := exec.Command("go", "env", "GOROOT")
++	cmd := exec.Command(*goBinary, "env", "GOROOT")
++	if filepath.IsAbs(*goBinary) {
++		// The GOROOT must be this binary's own: an inherited one would pick
++		// another tree without changing the action's key.
++		cmd.Env = append(os.Environ(), "GOROOT=")
++	}
+ 	out, err := cmd.Output()
+ 	if err != nil {
+ 		log.Fatalf("failed to execute `go env GOROOT`: %v", err)
