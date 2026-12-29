@@ -424,8 +424,8 @@
                 };
               };
 
-              buckconfig =
-                testCache:
+              buckconfigFor =
+                turnkeyPrelude: testCache:
                 import ./nix/buck2/buckconfig.nix { inherit lib; } {
                   cells = [
                     {
@@ -439,9 +439,11 @@
                   ];
                   toolchainsCellPath = ".turnkey/toolchains";
                   testRunnerProtocol = "/nix/store/stand-in-protocol";
-                  inherit testCache;
+                  inherit testCache turnkeyPrelude;
                 };
+              buckconfig = buckconfigFor true;
               uncached = buckconfig null;
+              customPrelude = buckconfigFor false null;
               cached = buckconfig {
                 runner = "/nix/store/stand-in-runner";
                 path = "/nix/store/stand-in-bash/bin";
@@ -575,6 +577,19 @@
               lib.hasInfix "godeps = .turnkey/godeps" uncached
               && lib.hasInfix "target:godeps//...->prelude//platforms:default" uncached
             ) "buckconfig: a Nix-backed cell is missing from [cells] or the platform detectors";
+            assert lib.assertMsg (
+              lib.hasInfix "execution_platforms = prelude//turnkey/platforms:host\n" uncached
+              && lib.hasInfix "default_allow_cache_upload = true\n" uncached
+            ) "buckconfig: builds don't run on turnkey's execution platform, with uploads left to it";
+            # A prelude of the consumer's own has no turnkey platform, and its
+            # platform decides what it uploads
+            assert lib.assertMsg (
+              lib.hasInfix "execution_platforms = prelude//platforms:default\n" customPrelude
+              && !(lib.hasInfix "default_allow_cache_upload" customPrelude)
+            ) "buckconfig: a custom prelude doesn't get upstream's execution platform";
+            assert lib.assertMsg (
+              !(lib.hasInfix "build_service" (uncached + cached))
+            ) "buckconfig: the build service's switch is set without a build service";
             assert lib.assertMsg (
               !(lib.hasInfix "[test]" uncached) && !(lib.hasInfix "[buck2_re_client]" uncached)
             ) "buckconfig: test result caching is configured with the test cache off";

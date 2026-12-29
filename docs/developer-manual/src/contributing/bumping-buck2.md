@@ -73,6 +73,13 @@ python3 src/cmd/check-test-caching/__main__.py
 It analyses a test target of every cache-safe rule with test result caching
 on and off, and must report that every target matches.
 
+turnkey's execution platform (`nix/buck2/prelude-extensions/turnkey/platforms`)
+wraps upstream's, so check it too. One run covers Linux and macOS hosts:
+
+```bash
+python3 src/cmd/check-execution-platform/__main__.py
+```
+
 ## 4. Check the protocol and the parity suite
 
 The test runner's protocol code is regenerated from the new `rev`. Protocol
