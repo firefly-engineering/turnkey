@@ -10,8 +10,12 @@ docs/specs/build-service.md ("Executor contract", placement):
 - on, Linux: remote execution, falling back to local only when the
   infrastructure fails; the remote cache is read and written;
 - on, macOS: local execution; the remote cache is read and written;
+- on: the platform properties are turnkey-os and turnkey-arch alone, the two
+  halves of the host's Nix system. They come from the prelude, which Nix built
+  for this machine, so --fake-host doesn't change them. Off, buck2 keeps no
+  properties, so there are none to compare;
 - always: upstream's configuration, so the switch and turnkey's platform
-  change no action key.
+  change no output path.
 
 A value that isn't a bool must fail rather than leave the service off, and
 actions must upload by default, which the platform alone can't ask for.
@@ -54,9 +58,22 @@ def config(key: str) -> str | None:
     return next(iter(json.loads(result.stdout).values()), None)
 
 
+def nix_system() -> tuple[str, str]:
+    """The CPU and kernel of the Nix system this machine runs."""
+    result = subprocess.run(
+        ["nix", "eval", "--impure", "--raw", "--expr", "builtins.currentSystem"],
+        stdout=subprocess.PIPE,
+        check=True,
+        text=True,
+    )
+    arch, os = result.stdout.split("-")
+    return arch, os
+
+
 def analyse(
-    platform: str, host: str, build_service: str | None
+    platform: str, system: tuple[str, str], host: str, build_service: str | None
 ) -> subprocess.CompletedProcess:
+    arch, os = system
     switch = (
         []
         if build_service is None
@@ -75,6 +92,10 @@ def analyse(
             platform,
             "--upstream",
             UPSTREAM,
+            "--arch",
+            arch,
+            "--os",
+            os,
         ],
         capture_output=True,
         text=True,
@@ -91,9 +112,10 @@ def main() -> int:
         found.append("buck2.default_allow_cache_upload isn't true: most actions don't upload")
 
     if not found:
+        system = nix_system()
         for (host, build_service), executor in EXPECTED.items():
             case = f"{host}, build_service {build_service or 'unset'}"
-            result = analyse(platform, host, build_service)
+            result = analyse(platform, system, host, build_service)
             if result.returncode != 0:
                 found.append(f"{case}: {result.stderr}")
                 continue
@@ -107,7 +129,7 @@ def main() -> int:
                 if actual[name] != value:
                     found.append(f"{case}: {name} is {actual[name]}, expected {value}")
 
-        if analyse(platform, "linux", "yes").returncode == 0:
+        if analyse(platform, system, "linux", "yes").returncode == 0:
             found.append("build_service yes: accepted, expected an error")
 
     for line in found:

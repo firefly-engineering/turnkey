@@ -74,7 +74,8 @@ It analyses a test target of every cache-safe rule with test result caching
 on and off, and must report that every target matches.
 
 turnkey's execution platform (`nix/buck2/prelude-extensions/turnkey/platforms`)
-wraps upstream's, so check it too. One run covers Linux and macOS hosts:
+wraps upstream's, so check it too. One run covers Linux and macOS hosts,
+except the platform properties' values, which are this machine's:
 
 ```bash
 python3 src/cmd/check-execution-platform/__main__.py
