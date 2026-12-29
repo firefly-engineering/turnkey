@@ -1,5 +1,6 @@
-# rustix's build script picks its backend and OS-family aliases per target;
-# off Linux it always uses the libc backend. The flags stand in for it.
+# rustix's build script picks its backend and OS-family aliases per target:
+# raw syscalls on Linux, where cargo locks linux-raw-sys and no libc for it,
+# and the libc backend elsewhere. The flags stand in for it.
 #
 # Reference: https://github.com/bytecodealliance/rustix/blob/main/build.rs
 { ... }:
@@ -9,7 +10,9 @@
     buildScript.skip = true;
     os.linux.rustcFlags = [
       "--cfg"
-      "libc"
+      "linux_raw_dep"
+      "--cfg"
+      "linux_raw"
       "--cfg"
       "linux_like"
       "--cfg"

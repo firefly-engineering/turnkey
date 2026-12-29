@@ -301,7 +301,7 @@ rust.my_crate.buildScript.generate = ctx: ''
 
 ### turnkey's Own Fixups
 
-turnkey's repository brings its own set, `nix/fixups`, one module per family: `build-script-skips`, `fuser`, `nix`, `ring`, `rustix`, `serde`, `thiserror` and `tree-sitter`. The flake publishes them as `modules.turnkeyFixups.<family>`, plus `default` importing them all. turnkey imports `default` itself; no other repository gets them unless it imports them.
+turnkey's repository brings its own set, `nix/fixups`, one module per family: `build-script-skips`, `fuser`, `nix`, `ref-cast`, `ring`, `rustix`, `rustversion`, `serde`, `thiserror` and `tree-sitter`. The flake publishes them as `modules.turnkeyFixups.<family>`, plus `default` importing them all. turnkey imports `default` itself; no other repository gets them unless it imports them.
 
 ### Best Practices
 
