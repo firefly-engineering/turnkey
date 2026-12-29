@@ -1107,14 +1107,9 @@
                 builtins.tryEval
                   (depsCell.mkPythonDepsCell {
                     cellName = "pydeps";
-                    depsFile = builtins.toFile "python-deps.toml" ''
-                      schema_version = 2
-
-                      [deps.six]
-                      version = "1.17.0"
-                      hash = "sha256-S8IT/6DLDC/sE233C6V/PW4rIMlUM/qfkvsiW/tO2N4="
-                      url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz"
-                    '';
+                    # A file in the flake source, not builtins.toFile: see
+                    # checks.toolchain-declaration.
+                    depsFile = ./nix/lib/testdata/python-deps-v2.toml;
                     conditions = (import ./nix/buck2/platforms.nix { inherit lib; }).conditions [ system ];
                     pydepsCell = import ./nix/packages/pydeps-cell.nix { inherit pkgs lib; };
                   }).depPackages;
