@@ -126,7 +126,8 @@ src/rust/composition/src/
 ├── watcher.rs                  # File watching (optional)
 └── fuse/                       # FUSE backend (feature-gated)
     ├── mod.rs                  # Re-exports FuseBackend (platform-conditional)
-    ├── fs_core.rs              # Platform-agnostic filesystem logic
+    ├── fs_core.rs              # Everything that is not FUSE protocol
+    ├── inodes.rs               # Inode numbers and handles over FsCore
     ├── platform.rs             # Platform detection and FUSE availability
     ├── filesystem.rs           # Linux: fuser Filesystem trait impl
     ├── backend.rs              # Linux: FuseBackend using fuser crate
@@ -173,19 +174,27 @@ platform-specific adapters.
 
 ### FsCore (Platform-Agnostic)
 
-`FsCore` (`fs_core.rs`) contains all filesystem logic with **zero dependency on
-the `fuser` crate**:
+`FsCore` (`fs_core.rs`) owns everything that is not FUSE protocol, with **zero
+dependency on the `fuser` crate**
+([ADR 0019](https://github.com/firefly-engineering/turnkey/blob/main/docs/adr/0019-one-fuser-filesystem-over-fscore.md)):
 
 - **Path resolution**: `resolve_path(path) -> ResolvedPath` maps FUSE paths to
-  logical locations (Root, Source, CellPrefix, Cell, VirtualFile, etc.)
-- **Inode management**: Allocation, mapping, and lookup using plain `u64` inode
-  numbers
+  logical locations (Root, Source, CellPrefix, Cell, VirtualFile, etc.),
+  leaving out what `--exclude` hides
+- **Operations**: `getattr`, `readdir`, `open`, `read`, `write`, `create`,
+  `setattr`, `rename` and so on, addressed by path within the mount
 - **Virtual file generation**: `.buckconfig` and `.buckroot` content
+- **Output mounts**: the only places where entries can be created, removed or
+  renamed. Everything else answers `EROFS`
 - **Policy checking**: Access control during dependency updates
 - **Edit overlay**: Copy-on-write editing of external dependencies
 
-Both the Linux and macOS backends delegate to `FsCore` for all filesystem logic,
-converting between their own FUSE types and FsCore's neutral types.
+`inodes.rs` adds the addressing that a low-level FUSE API uses: inode numbers,
+which follow an entry when it is renamed, and handles, which keep a file usable
+after it is unlinked.
+
+A new behaviour goes in `FsCore`, never in a backend: both backends only
+convert between their own FUSE types and `FsCore`'s.
 
 ### Linux Backend (fuser crate)
 
@@ -193,20 +202,23 @@ Uses the `fuser` crate's low-level inode-based API:
 
 - `CompositionFs` wraps `FsCore` and implements `fuser::Filesystem`
 - Converts between `fuser::INodeNo`/`FileAttr` and FsCore's `u64`/`FsAttr`
+- Serves cells as directories, so that the policy and the edit overlay apply
 - Feature flag: `fuse` (enables `dep:fuser`)
 
 ### macOS Backend (FUSE-T FFI)
 
-Uses direct C FFI to FUSE-T's libfuse3, bypassing the `fuser` crate entirely.
-This is necessary because `fuser` reads the FUSE file descriptor directly, which
-is incompatible with FUSE-T's NFS-based socket protocol.
+Uses direct C FFI to libfuse3, bypassing the `fuser` crate entirely. `fuser`
+now supports macFUSE's FSKit backend, and
+[#279](https://github.com/firefly-engineering/turnkey/issues/279) moves macOS to
+it. Until then the FFI runs over the same `FsCore`, serving cells as symlinks to
+the Nix store.
 
 - **`bindings.rs`**: Hand-written FFI bindings to libfuse3 (44-field
   `fuse_operations` struct at 352 bytes, `fuse_new`, `fuse_mount`, `fuse_loop`,
   etc.)
 - **`operations.rs`**: `extern "C"` callbacks using the high-level path-based
-  API. Each callback retrieves `FsCore` via a global `AtomicPtr` and delegates
-  to `resolve_path()`
+  API. Each callback retrieves `FsCore` via a global `AtomicPtr` and calls its
+  operations
 - **`backend.rs`**: `FuseTBackend` spawns a thread calling `fuse_new` +
   `fuse_mount` + `fuse_loop`
 - Feature flag: `fuse-t` (only `dep:libc` needed)
@@ -342,7 +354,11 @@ cargo test -p composition
 Test with actual FUSE mounts (requires FUSE):
 
 ```bash
-# Linux
+# Linux: writes, renames, exclusions, edits, ... through a mount
+cargo test -p composition --features fuse --test fuse_mount
+tk test //src/rust/composition:fuse-mount-tests
+
+# Linux: the backend's lifecycle
 cargo test -p composition --features fuse -- --ignored
 
 # macOS (FUSE-T)

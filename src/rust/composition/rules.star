@@ -9,6 +9,7 @@ rust_library(
     deps = [
         "//src/rust/nix-eval:nix-eval",
         "rustdeps//vendor/dirs:dirs",
+        "rustdeps//vendor/libc:libc",
         "rustdeps//vendor/log:log",
         "rustdeps//vendor/serde:serde",
         "rustdeps//vendor/serde_json:serde_json",
@@ -68,6 +69,7 @@ rust_test(
     deps = [
         "//src/rust/nix-eval:nix-eval",
         "rustdeps//vendor/dirs:dirs",
+        "rustdeps//vendor/libc:libc",
         "rustdeps//vendor/log:log",
         "rustdeps//vendor/serde:serde",
         "rustdeps//vendor/serde_json:serde_json",
@@ -77,13 +79,74 @@ rust_test(
     ],
 )
 
+# The same tests with the FUSE backend and the watcher compiled in
+rust_test(
+    name = "composition-full-test",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    cargo_features = ["watcher"] + select({
+        "config//os:linux": ["fuse"],
+        "config//os:macos": ["fuse-t"],
+    }),
+    linker_flags = select({
+        "config//os:linux": [],
+        "config//os:macos": [
+            "-L/usr/local/lib",
+            "-lfuse3",
+        ],
+    }),
+    deps = [
+        "//src/rust/nix-eval:nix-eval",
+        "rustdeps//vendor/dirs:dirs",
+        "rustdeps//vendor/libc:libc",
+        "rustdeps//vendor/log:log",
+        "rustdeps//vendor/notify-debouncer-mini:notify-debouncer-mini",
+        "rustdeps//vendor/notify@8.2.0:notify",
+        "rustdeps//vendor/serde:serde",
+        "rustdeps//vendor/serde_json:serde_json",
+        "rustdeps//vendor/thiserror:thiserror",
+        "rustdeps//vendor/toml:toml",
+        "rustdeps//vendor/tempfile:tempfile",
+    ] + select({
+        "config//os:linux": ["rustdeps//vendor/fuser:fuser"],
+        "config//os:macos": [],
+    }),
+    features = ["watcher"] + select({
+        "config//os:linux": ["fuse"],
+        "config//os:macos": ["fuse-t"],
+    }),
+)
+
 # Integration tests
 rust_test(
     name = "integration-tests",
-    srcs = glob(["tests/**/*.rs"]),
+    srcs = ["tests/integration_tests.rs"],
     edition = "2024",
     deps = [
         ":composition",
         "rustdeps//vendor/tempfile:tempfile",
     ],
+)
+
+# Tests through a real FUSE mount. They have nothing to test on macOS.
+rust_test(
+    name = "fuse-mount-tests",
+    srcs = ["tests/fuse_mount.rs"],
+    crate_root = "tests/fuse_mount.rs",
+    edition = "2024",
+    cargo_features = select({
+        "config//os:linux": ["fuse"],
+        "config//os:macos": [],
+    }),
+    # They pass without testing anything where FUSE is missing, which isn't
+    # part of a result key
+    labels = ["no-test-cache"],
+    deps = [
+        ":composition-full",
+        "rustdeps//vendor/tempfile:tempfile",
+    ],
+    features = select({
+        "config//os:linux": ["fuse"],
+        "config//os:macos": [],
+    }),
 )

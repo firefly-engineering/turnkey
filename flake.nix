@@ -95,9 +95,8 @@
         #     their own from their own toolchain.toml. turnkey's own cells
         #     still reach the cache, through what the test-runner parity
         #     job builds (.github/workflows/test-runner-parity.yaml).
-        #   - turnkey-composed — a macFUSE daemon that needs the kext
-        #     installed at build time. Linux runners lack pkg-config + the
-        #     libfuse dev libs; macOS runners can't install macFUSE
+        #   - turnkey-composed — on macOS it needs macFUSE installed at
+        #     build time, and macOS runners can't install macFUSE
         #     (system-extension prompts can't be answered in CI). Users who
         #     actually run the daemon install macFUSE locally and build it
         #     once on their own machine.

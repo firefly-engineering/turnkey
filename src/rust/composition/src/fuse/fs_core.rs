@@ -1,29 +1,46 @@
 //! Platform-agnostic filesystem core logic
 //!
-//! This module contains all the filesystem state and logic that is independent
-//! of any particular FUSE implementation (fuser, libfuse-t, etc.). Both the
-//! Linux fuser backend and a future macOS libfuse-t backend delegate to `FsCore`.
+//! `FsCore` owns everything about the composition view that is not FUSE
+//! protocol: path resolution, virtual files, exclusions, output mounts and
+//! writes, access policy, and the edit overlay (ADR 0019). The adapters (the
+//! `fuser` filesystem on Linux, the libfuse3 FFI on macOS) only translate
+//! requests to it and results back, so nothing here depends on either.
 //!
 //! # Design
 //!
-//! `FsCore` uses plain `u64` inode numbers and its own `FsFileType` / `FsAttr`
-//! types so that it has **zero dependency on the `fuser` crate**. Each backend
-//! is responsible for converting between `FsCore` types and its own FUSE types.
+//! Operations are addressed by path within the mount (`/root/src/main.rs`),
+//! resolved by [`FsCore::resolve_path`]; reads and writes then take the
+//! [`OpenFile`] that `open` or `create` returned. A low-level FUSE API
+//! names files by inode number instead; `inodes.rs` adds that addressing on
+//! top, so both kinds of adapter reach the same operations.
+//!
+//! # What can be written
+//!
+//! - Output mounts: everything.
+//! - Files of editable cells, when editing is enabled: contents and
+//!   attributes, captured copy-on-write in the edit overlay.
+//! - Anything else fails with `EROFS`.
 
-// Many types and methods are designed for a future Linux fuser backend (inode-based)
-// but only the path-based API is used on macOS currently.
-#![allow(dead_code)]
+// Handles, timestamps and TTLs are for the `fuser` filesystem; the libfuse3
+// FFI, which macOS still uses, has no use for them.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use log::{debug, warn};
 use std::collections::HashMap;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ffi::{CString, OsStr, OsString};
+use std::fs::{self, File};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{
+    DirBuilderExt, FileExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt,
+};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::edit_overlay::EditOverlay;
+use super::inodes::Inodes;
 use crate::layout::{BoxedLayout, CellInfo, LayoutContext, default_layout, layout_by_name};
 use crate::performance::CacheConfig;
 use crate::policy::{
@@ -33,16 +50,16 @@ use crate::policy::{
 use crate::state::ConsistencyStateMachine;
 use crate::{BackendStatus, CompositionConfig};
 
-// ---------------------------------------------------------------------------
-// Reserved inode numbers (plain u64, no fuser dependency)
-// ---------------------------------------------------------------------------
-
-pub(crate) const ROOT_INO: u64 = 1;
-pub(crate) const SOURCE_INO: u64 = 2;
-pub(crate) const CELL_PREFIX_INO: u64 = 3;
-pub(crate) const BUCKCONFIG_INO: u64 = 4;
-pub(crate) const BUCKROOT_INO: u64 = 5;
-pub(crate) const FIRST_DYNAMIC_INO: u64 = 1000;
+// `st_mode` file type bits. libc's constants are `mode_t`, which is 16 bits
+// wide on macOS.
+#[allow(clippy::unnecessary_cast)]
+pub(crate) const S_IFMT: u32 = libc::S_IFMT as u32;
+#[allow(clippy::unnecessary_cast)]
+pub(crate) const S_IFDIR: u32 = libc::S_IFDIR as u32;
+#[allow(clippy::unnecessary_cast)]
+pub(crate) const S_IFREG: u32 = libc::S_IFREG as u32;
+#[allow(clippy::unnecessary_cast)]
+pub(crate) const S_IFLNK: u32 = libc::S_IFLNK as u32;
 
 // ---------------------------------------------------------------------------
 // Platform-neutral types
@@ -58,34 +75,7 @@ pub(crate) enum VirtualFile {
     RootCellBuckConfig,
 }
 
-/// Represents the underlying path for an inode
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub(crate) enum InodePath {
-    /// Virtual root directory of the mount
-    Root,
-    /// Source directory - pass-through to repo root
-    Source,
-    /// Cell prefix directory - contains cells (e.g., ".turnkey")
-    CellPrefix,
-    /// A cell directory under cell prefix
-    Cell { name: String },
-    /// A virtual file (generated content)
-    Virtual { file: VirtualFile },
-    /// A real path on the filesystem
-    Real { path: PathBuf },
-}
-
-/// Platform-neutral file type (no fuser dependency)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(crate) enum FsFileType {
-    Directory,
-    RegularFile,
-    Symlink,
-}
-
-/// Platform-neutral file attributes (no fuser dependency)
+/// Platform-neutral file attributes
 #[derive(Debug, Clone)]
 pub(crate) struct FsAttr {
     pub ino: u64,
@@ -94,8 +84,8 @@ pub(crate) struct FsAttr {
     pub atime: SystemTime,
     pub mtime: SystemTime,
     pub ctime: SystemTime,
-    pub kind: FsFileType,
-    pub perm: u16,
+    /// File type and permission bits, as in `st_mode`
+    pub mode: u32,
     pub nlink: u32,
     pub uid: u32,
     pub gid: u32,
@@ -103,10 +93,203 @@ pub(crate) struct FsAttr {
     pub blksize: u32,
 }
 
+/// An entry of a directory listing
+#[derive(Debug, Clone)]
+pub(crate) struct FsDirEntry {
+    pub name: OsString,
+    /// File type bits, as in `st_mode`
+    pub kind: u32,
+}
+
+/// How a file is opened
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct OpenMode {
+    pub read: bool,
+    pub write: bool,
+    pub truncate: bool,
+    /// Fail if the file exists (only when creating)
+    pub exclusive: bool,
+}
+
+impl OpenMode {
+    /// Translate the `O_*` flags of an open or create request
+    pub fn from_flags(flags: i32) -> Self {
+        let access = flags & libc::O_ACCMODE;
+        Self {
+            read: access != libc::O_WRONLY,
+            write: access != libc::O_RDONLY,
+            truncate: flags & libc::O_TRUNC != 0,
+            exclusive: flags & libc::O_EXCL != 0,
+        }
+    }
+
+    fn options(self) -> fs::OpenOptions {
+        let mut options = File::options();
+        options
+            .read(self.read)
+            .write(self.write)
+            .truncate(self.truncate && self.write);
+        options
+    }
+}
+
+/// A new value for a timestamp
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SetTime {
+    Now,
+    At(SystemTime),
+}
+
+/// The attributes a `setattr` request changes
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct AttrChanges {
+    /// Permission bits
+    pub mode: Option<u32>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub size: Option<u64>,
+    pub atime: Option<SetTime>,
+    pub mtime: Option<SetTime>,
+}
+
+impl AttrChanges {
+    pub fn size(size: u64) -> Self {
+        Self {
+            size: Some(size),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mode.is_none()
+            && self.uid.is_none()
+            && self.gid.is_none()
+            && self.size.is_none()
+            && self.atime.is_none()
+            && self.mtime.is_none()
+    }
+
+    /// `[atime, mtime]` for `utimensat`, or `None` when neither changes
+    fn times(&self) -> Option<[libc::timespec; 2]> {
+        if self.atime.is_none() && self.mtime.is_none() {
+            return None;
+        }
+        Some([to_timespec(self.atime), to_timespec(self.mtime)])
+    }
+
+    /// Apply the changes to the file at `path`, without following a symlink
+    fn apply_to_path(&self, path: &Path) -> io::Result<()> {
+        if let Some(size) = self.size {
+            File::options().write(true).open(path)?.set_len(size)?;
+        }
+        // Before the mode: changing the owner clears setuid and setgid
+        if self.uid.is_some() || self.gid.is_some() {
+            std::os::unix::fs::lchown(path, self.uid, self.gid)?;
+        }
+        if let Some(mode) = self.mode {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777))?;
+        }
+        if let Some(times) = self.times() {
+            let c_path = CString::new(path.as_os_str().as_bytes())?;
+            // SAFETY: a NUL-terminated path and an array of two timespecs,
+            // both alive for the call
+            check(unsafe {
+                libc::utimensat(
+                    libc::AT_FDCWD,
+                    c_path.as_ptr(),
+                    times.as_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Apply the changes to an open file, which may no longer have a path
+    fn apply_to_file(&self, file: &File) -> io::Result<()> {
+        if let Some(size) = self.size {
+            file.set_len(size)?;
+        }
+        if self.uid.is_some() || self.gid.is_some() {
+            std::os::unix::fs::fchown(file, self.uid, self.gid)?;
+        }
+        if let Some(mode) = self.mode {
+            file.set_permissions(fs::Permissions::from_mode(mode & 0o7777))?;
+        }
+        if let Some(times) = self.times() {
+            // SAFETY: an open descriptor and an array of two timespecs, both
+            // alive for the call
+            check(unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) })?;
+        }
+        Ok(())
+    }
+}
+
+/// The result of a libc call that returns -1 and sets errno on failure
+fn check(ret: libc::c_int) -> io::Result<()> {
+    if ret == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn to_timespec(time: Option<SetTime>) -> libc::timespec {
+    let (secs, nanos) = match time {
+        None => (0, libc::UTIME_OMIT),
+        Some(SetTime::Now) => (0, libc::UTIME_NOW),
+        Some(SetTime::At(at)) => match at.duration_since(UNIX_EPOCH) {
+            Ok(after) => (after.as_secs() as i64, after.subsec_nanos() as _),
+            // Before 1970: nanoseconds still count forward from the second
+            Err(e) => match (e.duration().as_secs() as i64, e.duration().subsec_nanos()) {
+                (secs, 0) => (-secs, 0),
+                (secs, nanos) => (-secs - 1, (1_000_000_000 - nanos) as _),
+            },
+        },
+    };
+    libc::timespec {
+        tv_sec: secs as _,
+        tv_nsec: nanos,
+    }
+}
+
+fn to_system_time(secs: i64, nanos: i64) -> SystemTime {
+    let whole = if secs >= 0 {
+        UNIX_EPOCH + Duration::from_secs(secs as u64)
+    } else {
+        UNIX_EPOCH - Duration::from_secs(secs.unsigned_abs())
+    };
+    whole + Duration::from_nanos(nanos as u64)
+}
+
+fn errno(code: i32) -> io::Error {
+    io::Error::from_raw_os_error(code)
+}
+
+/// An open file of the view
+pub(crate) struct OpenFile {
+    content: Content,
+    class: FileClass,
+}
+
+enum Content {
+    /// Generated content, as it was when the file was opened
+    Virtual(Vec<u8>),
+    /// A file on disk, which stays readable and writable if it is renamed,
+    /// unlinked or loses its permission bits
+    Real(File),
+    /// A file of an editable cell. Reads and writes find it by path each time,
+    /// because the first write moves it to the edit overlay.
+    Editable {
+        cell: String,
+        relative: PathBuf,
+        original: PathBuf,
+    },
+}
+
 /// Result of resolving a FUSE path string to a logical location.
 ///
-/// Used by the macOS high-level (path-based) FUSE API where operations
-/// receive paths instead of inode numbers.
+/// Every operation starts from one, whichever way its request names the file.
 #[derive(Debug, Clone)]
 pub(crate) enum ResolvedPath {
     Root,
@@ -121,6 +304,8 @@ pub(crate) enum ResolvedPath {
     },
     CellChild {
         cell_name: String,
+        /// Path within the cell
+        relative: PathBuf,
         real_path: PathBuf,
     },
     VirtualFile {
@@ -145,30 +330,26 @@ pub(crate) enum ResolvedPath {
 
 /// Platform-agnostic filesystem core.
 ///
-/// Holds all state and helper logic that both the fuser backend (Linux) and a
-/// future libfuse-t backend (macOS) need. Has **no** dependency on the `fuser`
-/// crate.
+/// Holds all the state of a mounted view and implements its operations.
 pub(crate) struct FsCore {
     /// Configuration for this composition
     pub config: CompositionConfig,
     /// Path to the repository root (for source/ pass-through)
     pub repo_root: PathBuf,
-    /// Inode to path mapping
-    pub inode_map: RwLock<HashMap<u64, InodePath>>,
-    /// Path to inode mapping (for lookups)
-    pub path_map: RwLock<HashMap<PathBuf, u64>>,
-    /// Next inode number to allocate
-    pub next_inode: AtomicU64,
     /// Current user ID
     pub uid: u32,
     /// Current group ID
     pub gid: u32,
+    /// When the view was created: the timestamps of its virtual entries
+    created: SystemTime,
     /// State machine for consistency during updates
     pub state_machine: Arc<ConsistencyStateMachine>,
     /// Access policy for file operations
     pub policy: BoxedPolicy,
     /// Mutable cell source paths (can be updated atomically during transitions)
     pub cell_paths: RwLock<HashMap<String, PathBuf>>,
+    /// Whether cells are served as symlinks to their source paths
+    cell_symlinks: bool,
     /// Edit overlay for copy-on-write editing of cell files
     pub edit_overlay: Option<EditOverlay>,
     /// Layout for build system configuration
@@ -179,6 +360,8 @@ pub(crate) struct FsCore {
     pub cached_configs: RwLock<HashMap<String, String>>,
     /// Cache configuration for performance tuning
     pub cache_config: CacheConfig,
+    /// Inode numbers and open handles, for adapters that use them
+    pub(super) inodes: Inodes,
 }
 
 impl FsCore {
@@ -197,22 +380,6 @@ impl FsCore {
         )
     }
 
-    /// Create a new filesystem core with a custom policy
-    pub fn with_policy(
-        config: CompositionConfig,
-        repo_root: PathBuf,
-        state_machine: Arc<ConsistencyStateMachine>,
-        policy: BoxedPolicy,
-    ) -> Self {
-        Self::with_options(
-            config,
-            repo_root,
-            state_machine,
-            policy,
-            CacheConfig::default(),
-        )
-    }
-
     /// Create a new filesystem core with custom policy and cache configuration
     pub fn with_options(
         config: CompositionConfig,
@@ -221,39 +388,13 @@ impl FsCore {
         policy: BoxedPolicy,
         cache_config: CacheConfig,
     ) -> Self {
-        let mut inode_map = HashMap::new();
-        inode_map.insert(ROOT_INO, InodePath::Root);
-        inode_map.insert(SOURCE_INO, InodePath::Source);
-        inode_map.insert(CELL_PREFIX_INO, InodePath::CellPrefix);
-        inode_map.insert(
-            BUCKCONFIG_INO,
-            InodePath::Virtual {
-                file: VirtualFile::BuckConfig,
-            },
-        );
-        inode_map.insert(
-            BUCKROOT_INO,
-            InodePath::Virtual {
-                file: VirtualFile::BuckRoot,
-            },
-        );
-
-        // Pre-allocate inodes for configured cells and build cell_paths map
-        let mut next_ino = FIRST_DYNAMIC_INO;
         let mut cell_paths = HashMap::new();
         let mut editable_cells = Vec::new();
         for cell in &config.cells {
-            inode_map.insert(
-                next_ino,
-                InodePath::Cell {
-                    name: cell.name.clone(),
-                },
-            );
             cell_paths.insert(cell.name.clone(), cell.source_path.clone());
             if cell.editable {
                 editable_cells.push(cell.name.clone());
             }
-            next_ino += 1;
         }
 
         // Create edit overlay if editing is enabled
@@ -301,23 +442,43 @@ impl FsCore {
             }
         }
 
+        for output in config.output_mounts.iter().filter(|o| !o.symlink) {
+            if let Err(e) = fs::create_dir_all(&output.real_path) {
+                warn!(
+                    "Cannot create output directory {}: {}",
+                    output.real_path.display(),
+                    e
+                );
+            }
+        }
+
         Self {
             config,
             repo_root,
-            inode_map: RwLock::new(inode_map),
-            path_map: RwLock::new(HashMap::new()),
-            next_inode: AtomicU64::new(next_ino),
+            created: SystemTime::now(),
             uid: unsafe { libc::getuid() },
             gid: unsafe { libc::getgid() },
             state_machine,
             policy,
             cell_paths: RwLock::new(cell_paths),
+            cell_symlinks: false,
             edit_overlay,
             layout,
             layout_context,
             cached_configs: RwLock::new(configs),
             cache_config,
+            inodes: Inodes::new(),
         }
+    }
+
+    /// Serve each cell as a symlink to its source path instead of a directory.
+    ///
+    /// The kernel then reads the cells without going through FUSE, which also
+    /// leaves the access policy and the edit overlay out of it.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn with_cell_symlinks(mut self) -> Self {
+        self.cell_symlinks = true;
+        self
     }
 
     // -----------------------------------------------------------------------
@@ -330,37 +491,16 @@ impl FsCore {
         self.cache_config.attr_ttl()
     }
 
-    /// Convert `std::fs::FileType` to platform-neutral `FsFileType`
-    #[inline]
-    pub fn to_fs_file_type(ft: std::fs::FileType) -> FsFileType {
-        if ft.is_dir() {
-            FsFileType::Directory
-        } else if ft.is_symlink() {
-            FsFileType::Symlink
-        } else {
-            FsFileType::RegularFile
-        }
-    }
-
     /// Create `FsAttr` from filesystem metadata
-    pub fn metadata_to_attr(&self, ino: u64, meta: &fs::Metadata) -> FsAttr {
-        let kind = if meta.is_dir() {
-            FsFileType::Directory
-        } else if meta.is_symlink() {
-            FsFileType::Symlink
-        } else {
-            FsFileType::RegularFile
-        };
-
+    fn metadata_attr(meta: &fs::Metadata) -> FsAttr {
         FsAttr {
-            ino,
+            ino: meta.ino(),
             size: meta.len(),
             blocks: meta.blocks(),
-            atime: meta.accessed().unwrap_or(UNIX_EPOCH),
-            mtime: meta.modified().unwrap_or(UNIX_EPOCH),
-            ctime: SystemTime::UNIX_EPOCH + Duration::from_secs(meta.ctime() as u64),
-            kind,
-            perm: (meta.mode() & 0o7777) as u16,
+            atime: to_system_time(meta.atime(), meta.atime_nsec()),
+            mtime: to_system_time(meta.mtime(), meta.mtime_nsec()),
+            ctime: to_system_time(meta.ctime(), meta.ctime_nsec()),
+            mode: meta.mode(),
             nlink: meta.nlink() as u32,
             uid: meta.uid(),
             gid: meta.gid(),
@@ -369,92 +509,21 @@ impl FsCore {
         }
     }
 
-    /// Create a virtual directory attribute
-    pub fn virtual_dir_attr(&self, ino: u64) -> FsAttr {
-        FsAttr {
-            ino,
-            size: 0,
-            blocks: 0,
-            atime: UNIX_EPOCH,
-            mtime: UNIX_EPOCH,
-            ctime: UNIX_EPOCH,
-            kind: FsFileType::Directory,
-            perm: 0o755,
-            nlink: 2,
-            uid: self.uid,
-            gid: self.gid,
-            rdev: 0,
-            blksize: 512,
-        }
-    }
-
-    /// Create a virtual file attribute
-    pub fn virtual_file_attr(&self, ino: u64, size: u64) -> FsAttr {
+    /// The attributes of an entry that exists only in the view
+    fn virtual_attr(&self, ino: u64, mode: u32, size: u64) -> FsAttr {
         FsAttr {
             ino,
             size,
-            blocks: (size + 511) / 512,
-            atime: UNIX_EPOCH,
-            mtime: UNIX_EPOCH,
-            ctime: UNIX_EPOCH,
-            kind: FsFileType::RegularFile,
-            perm: 0o644,
-            nlink: 1,
+            blocks: size.div_ceil(512),
+            atime: self.created,
+            mtime: self.created,
+            ctime: self.created,
+            mode,
+            nlink: if mode & S_IFMT == S_IFDIR { 2 } else { 1 },
             uid: self.uid,
             gid: self.gid,
             rdev: 0,
-            blksize: 512,
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Inode management
-    // -----------------------------------------------------------------------
-
-    /// Get or allocate an inode for a real path
-    ///
-    /// Optimized to minimize lock contention with a read-first, write-on-miss
-    /// pattern and double-check after acquiring the write lock.
-    pub fn get_or_alloc_inode(&self, path: &PathBuf) -> u64 {
-        // Fast path: read-only lookup (most common case)
-        {
-            let path_map = self.path_map.read().unwrap();
-            if let Some(&ino) = path_map.get(path) {
-                return ino;
-            }
-        }
-
-        // Slow path: need to insert
-        let mut path_map = self.path_map.write().unwrap();
-        let mut inode_map = self.inode_map.write().unwrap();
-
-        // Double-check: another thread may have inserted while we waited
-        if let Some(&ino) = path_map.get(path) {
-            return ino;
-        }
-
-        let ino = self.next_inode.fetch_add(1, Ordering::SeqCst);
-        inode_map.insert(ino, InodePath::Real { path: path.clone() });
-        path_map.insert(path.clone(), ino);
-        ino
-    }
-
-    /// Get the `InodePath` for an inode
-    pub fn get_inode_path(&self, ino: u64) -> Option<InodePath> {
-        let inode_map = self.inode_map.read().unwrap();
-        inode_map.get(&ino).cloned()
-    }
-
-    /// Resolve an inode to a real filesystem path (if applicable)
-    pub fn resolve_real_path(&self, ino: u64) -> Option<PathBuf> {
-        match self.get_inode_path(ino)? {
-            InodePath::Root | InodePath::CellPrefix | InodePath::Virtual { .. } => None,
-            InodePath::Source => Some(self.repo_root.clone()),
-            InodePath::Cell { name } => {
-                let cell_paths = self.cell_paths.read().unwrap();
-                cell_paths.get(&name).cloned()
-            }
-            InodePath::Real { path } => Some(path),
+            blksize: 4096,
         }
     }
 
@@ -494,85 +563,39 @@ impl FsCore {
     }
 
     // -----------------------------------------------------------------------
-    // Cell management
-    // -----------------------------------------------------------------------
-
-    /// Find the inode for a cell by name
-    pub fn find_cell_inode(&self, name: &str) -> Option<u64> {
-        let inode_map = self.inode_map.read().unwrap();
-        for (&ino, path) in inode_map.iter() {
-            if let InodePath::Cell { name: cell_name } = path {
-                if cell_name == name {
-                    return Some(ino);
-                }
-            }
-        }
-        None
-    }
-
-    /// Get cell info for a path under a cell
-    ///
-    /// Returns `(cell_name, relative_path_within_cell)` if the path is under a cell.
-    pub fn get_cell_info(&self, path: &PathBuf) -> Option<(String, PathBuf)> {
-        let cell_paths = self.cell_paths.read().unwrap();
-        for (cell_name, cell_source) in cell_paths.iter() {
-            if let Ok(relative) = path.strip_prefix(cell_source) {
-                return Some((cell_name.clone(), relative.to_path_buf()));
-            }
-        }
-        None
-    }
-
-    // -----------------------------------------------------------------------
-    // Edit overlay helpers
-    // -----------------------------------------------------------------------
-
-    /// Check if a file is in an editable cell and has been edited.
-    ///
-    /// Returns the overlay path if the file should be read from the overlay.
-    pub fn get_edit_overlay_path(&self, path: &PathBuf) -> Option<PathBuf> {
-        let overlay = self.edit_overlay.as_ref()?;
-        let (cell_name, relative) = self.get_cell_info(path)?;
-        overlay.get_read_path(&cell_name, &relative)
-    }
-
-    /// Check if editing is allowed for a given inode.
-    ///
-    /// Returns `(cell_name, relative_path, original_path)` if the inode is in an
-    /// editable cell, otherwise returns `Err(errno)` as a raw `i32`.
-    pub fn check_edit_allowed(&self, ino: u64) -> Result<(String, PathBuf, PathBuf), i32> {
-        let overlay = self.edit_overlay.as_ref().ok_or(libc::EROFS)?;
-        let original_path = self.resolve_real_path(ino).ok_or(libc::ENOENT)?;
-        let (cell_name, relative) = self.get_cell_info(&original_path).ok_or(libc::EROFS)?;
-
-        if !overlay.is_cell_editable(&cell_name) {
-            return Err(libc::EROFS);
-        }
-
-        Ok((cell_name, relative, original_path))
-    }
-
-    // -----------------------------------------------------------------------
     // Policy helpers
     // -----------------------------------------------------------------------
 
-    /// Classify an inode path into a `FileClass` for policy decisions
-    pub fn classify_inode(&self, ino: u64) -> Option<FileClass> {
-        match self.get_inode_path(ino)? {
-            InodePath::Root | InodePath::CellPrefix => Some(FileClass::VirtualDirectory),
-            InodePath::Source => Some(FileClass::SourcePassthrough),
-            InodePath::Virtual { .. } => Some(FileClass::VirtualGenerated),
-            InodePath::Cell { name } => Some(FileClass::CellContent { cell: name }),
-            InodePath::Real { path } => {
-                for cell in &self.config.cells {
-                    if path.starts_with(&cell.source_path) {
-                        return Some(FileClass::CellContent {
-                            cell: cell.name.clone(),
-                        });
-                    }
-                }
-                Some(FileClass::SourcePassthrough)
+    /// Classify a path of the view for policy decisions
+    fn classify(resolved: &ResolvedPath) -> FileClass {
+        match resolved {
+            ResolvedPath::Root | ResolvedPath::CellPrefix | ResolvedPath::NotFound => {
+                FileClass::VirtualDirectory
             }
+            ResolvedPath::Source | ResolvedPath::SourceChild { .. } => FileClass::SourcePassthrough,
+            ResolvedPath::VirtualFile { .. } => FileClass::VirtualGenerated,
+            ResolvedPath::OutputMount { .. } | ResolvedPath::OutputChild { .. } => {
+                FileClass::OutputPassthrough
+            }
+            ResolvedPath::Cell { name: cell, .. }
+            | ResolvedPath::CellChild {
+                cell_name: cell, ..
+            } => FileClass::CellContent { cell: cell.clone() },
+        }
+    }
+
+    /// Resolve a path and check that the policy allows `op` on it
+    fn resolve_for(&self, path: &Path, op: OperationType) -> io::Result<ResolvedPath> {
+        let resolved = self.resolve_path(path);
+        if matches!(resolved, ResolvedPath::NotFound) && op.is_read_only() {
+            return Err(errno(libc::ENOENT));
+        }
+        let class = Self::classify(&resolved);
+        self.check_policy(&class, op)?;
+        // The policy may have waited for an update that moved the cell
+        match class {
+            FileClass::CellContent { .. } => Ok(self.resolve_path(path)),
+            _ => Ok(resolved),
         }
     }
 
@@ -591,8 +614,8 @@ impl FsCore {
     /// Check if an operation is allowed by the policy.
     ///
     /// Returns `Ok(())` if allowed (possibly after waiting).
-    /// Returns `Err(errno)` as a raw `i32` if denied.
-    pub fn check_policy(&self, class: &FileClass, op: OperationType) -> Result<(), i32> {
+    /// Returns an error with the policy's errno if denied.
+    pub fn check_policy(&self, class: &FileClass, op: OperationType) -> io::Result<()> {
         let state = self.get_policy_state();
         let decision = self.policy.check(class, state, op);
 
@@ -617,11 +640,11 @@ impl FsCore {
                 );
                 if let Err(e) = self.state_machine.wait_ready(Some(timeout)) {
                     warn!("Timeout waiting for stable state: {:?}", e);
-                    return Err(libc::EAGAIN);
+                    return Err(errno(libc::EAGAIN));
                 }
                 Ok(())
             }
-            PolicyDecision::Deny { errno } => {
+            PolicyDecision::Deny { errno: code } => {
                 debug!(
                     "Policy '{}': denying {:?} on {:?} in state {:?}",
                     self.policy.name(),
@@ -629,43 +652,27 @@ impl FsCore {
                     class,
                     state
                 );
-                Err(errno)
+                Err(errno(code))
             }
         }
     }
 
-    /// Check policy for an inode and operation
-    pub fn check_inode_policy(&self, ino: u64, op: OperationType) -> Result<(), i32> {
-        if let Some(class) = self.classify_inode(ino) {
-            self.check_policy(&class, op)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Check policy for a cell access
-    pub fn check_cell_policy(&self, cell_name: &str, op: OperationType) -> Result<(), i32> {
-        let class = FileClass::CellContent {
-            cell: cell_name.to_string(),
-        };
-        self.check_policy(&class, op)
-    }
-
     // -----------------------------------------------------------------------
-    // Update / cache invalidation
+    // Cell updates
     // -----------------------------------------------------------------------
 
     /// Apply pending cell updates from the state machine.
     ///
     /// Returns the number of cells updated, or `None` if there were no updates.
+    /// Paths within the view don't change, so neither do their inode numbers:
+    /// they resolve to the new source paths from here on.
+    #[allow(dead_code)]
     pub fn apply_pending_updates(&self) -> Option<usize> {
         let updates = self.state_machine.take_pending_updates()?;
 
         if updates.is_empty() {
             return Some(0);
         }
-
-        let affected_cells: Vec<String> = updates.keys().cloned().collect();
 
         {
             let mut cell_paths = self.cell_paths.write().unwrap();
@@ -678,68 +685,19 @@ impl FsCore {
             }
         }
 
-        self.invalidate_cell_caches(&affected_cells);
         Some(updates.len())
     }
 
-    /// Invalidate cached inodes for the specified cells
-    pub fn invalidate_cell_caches(&self, cell_names: &[String]) {
-        let cell_paths = self.cell_paths.read().unwrap();
-        let cell_source_paths: Vec<PathBuf> = cell_names
-            .iter()
-            .filter_map(|name| cell_paths.get(name).cloned())
-            .collect();
-        drop(cell_paths);
-
-        let mut path_map = self.path_map.write().unwrap();
-        let mut inode_map = self.inode_map.write().unwrap();
-
-        let inodes_to_remove: Vec<u64> = path_map
-            .iter()
-            .filter_map(|(path, &ino)| {
-                for cell_path in &cell_source_paths {
-                    if path.starts_with(cell_path) {
-                        return Some(ino);
-                    }
-                }
-                None
-            })
-            .collect();
-
-        let removed_count = inodes_to_remove.len();
-
-        path_map.retain(|path, _| !cell_source_paths.iter().any(|cp| path.starts_with(cp)));
-
-        for ino in inodes_to_remove {
-            if let Some(InodePath::Real { .. }) = inode_map.get(&ino) {
-                inode_map.remove(&ino);
-            }
-        }
-
-        debug!(
-            "Invalidated caches for {} cells, removed {} inode mappings",
-            cell_names.len(),
-            removed_count
-        );
-    }
-
     /// Check if there are pending updates that need to be applied
+    #[allow(dead_code)]
     pub fn has_pending_updates(&self) -> bool {
         self.state_machine.has_pending_updates()
     }
 
     // -----------------------------------------------------------------------
-    // Path-based resolution (for macOS high-level FUSE API)
+    // Path resolution
     // -----------------------------------------------------------------------
 
-    /// Resolve a FUSE path string to a `ResolvedPath`.
-    ///
-    /// This is the path-based equivalent of the inode lookup chain used in the
-    /// `Filesystem` trait methods, intended for use by the macOS high-level
-    /// (path-based) FUSE API.
-    ///
-    /// Paths are expected to start with "/" and use the configured
-    /// `source_dir_name` and `cell_prefix`.
     /// Check if a filename matches any exclusion pattern.
     ///
     /// Patterns support:
@@ -747,7 +705,8 @@ impl FsCore {
     /// - Prefix glob: `.buck*` matches `.buckconfig`, `.buckroot`
     /// - Suffix glob: `*.toml` matches `go-deps.toml`
     /// - Contains glob: `*deps*` matches `go-deps.toml`, `rustdeps`
-    pub fn is_excluded(&self, name: &str) -> bool {
+    pub fn is_excluded(&self, name: &OsStr) -> bool {
+        let name = name.to_string_lossy();
         let name = name.trim_end_matches('/');
         self.config.exclude.iter().any(|pattern| {
             let pattern = pattern.trim_end_matches('/');
@@ -759,108 +718,507 @@ impl FsCore {
         })
     }
 
-    pub fn resolve_path(&self, path: &str) -> ResolvedPath {
-        // Normalise: strip leading '/' and trailing '/'
-        let path = path.trim_start_matches('/').trim_end_matches('/');
-
-        if path.is_empty() {
+    /// Resolve a path within the mount to what it stands for.
+    ///
+    /// The mount root holds the layout's virtual files, the output mounts, the
+    /// source pass-through (`source_dir_name`) and the cells (`cell_prefix`).
+    pub fn resolve_path(&self, path: impl AsRef<Path>) -> ResolvedPath {
+        let mut components = path.as_ref().components().filter_map(|c| match c {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        });
+        let Some(first) = components.next() else {
             return ResolvedPath::Root;
-        }
-
-        // Split into first component and the rest
-        let (first, rest) = match path.find('/') {
-            Some(pos) => (&path[..pos], Some(&path[pos + 1..])),
-            None => (path, None),
         };
+        let rest: PathBuf = components.collect();
+        let is_child = !rest.as_os_str().is_empty();
 
-        // --- virtual files at mount root ---
-        if rest.is_none() {
-            if first == ".buckconfig" {
-                return ResolvedPath::VirtualFile {
-                    file: VirtualFile::BuckConfig,
-                };
-            }
-            if first == ".buckroot" {
-                return ResolvedPath::VirtualFile {
-                    file: VirtualFile::BuckRoot,
-                };
-            }
-            if first == ".envrc" {
-                return ResolvedPath::VirtualFile {
-                    file: VirtualFile::Envrc,
-                };
+        if !is_child {
+            if let Some(&(_, file)) = ROOT_FILES.iter().find(|(name, _)| first == *name) {
+                return ResolvedPath::VirtualFile { file };
             }
         }
 
-        // --- output mount branch ---
         for om in &self.config.output_mounts {
-            if first == om.mount_as {
-                return match rest {
-                    None => ResolvedPath::OutputMount {
+            if first == om.mount_as.as_str() {
+                let symlink = om.symlink;
+                return if is_child {
+                    ResolvedPath::OutputChild {
+                        real_path: om.real_path.join(rest),
+                        symlink,
+                    }
+                } else {
+                    ResolvedPath::OutputMount {
                         real_path: om.real_path.clone(),
-                        symlink: om.symlink,
-                    },
-                    Some(remainder) => ResolvedPath::OutputChild {
-                        real_path: om.real_path.join(remainder),
-                        symlink: om.symlink,
-                    },
+                        symlink,
+                    }
                 };
             }
         }
 
-        // --- source directory branch ---
-        if first == self.config.source_dir_name {
-            return match rest {
-                None => ResolvedPath::Source,
-                Some(remainder) => {
-                    // Virtual .buckconfig inside root/ cell (sets buildfile name)
-                    if remainder == ".buckconfig" {
-                        return ResolvedPath::VirtualFile {
-                            file: VirtualFile::RootCellBuckConfig,
-                        };
-                    }
-                    // Check exclusion list against the first component under root/
-                    let first_component = remainder.split('/').next().unwrap_or(remainder);
-                    if self.is_excluded(first_component) {
-                        return ResolvedPath::NotFound;
-                    }
-                    let real_path = self.repo_root.join(remainder);
-                    ResolvedPath::SourceChild { real_path }
-                }
+        if first == self.config.source_dir_name.as_str() {
+            let Some(top) = rest.iter().next() else {
+                return ResolvedPath::Source;
+            };
+            // Virtual .buckconfig inside root/ cell (sets buildfile name)
+            if rest == Path::new(".buckconfig") {
+                return ResolvedPath::VirtualFile {
+                    file: VirtualFile::RootCellBuckConfig,
+                };
+            }
+            if self.is_excluded(top) {
+                return ResolvedPath::NotFound;
+            }
+            return ResolvedPath::SourceChild {
+                real_path: self.repo_root.join(rest),
             };
         }
 
-        // --- cell prefix branch ---
-        if first == self.config.cell_prefix {
-            return match rest {
-                None => ResolvedPath::CellPrefix,
-                Some(remainder) => {
-                    let (cell_name, child) = match remainder.find('/') {
-                        Some(pos) => (&remainder[..pos], Some(&remainder[pos + 1..])),
-                        None => (remainder, None),
-                    };
-
-                    let cell_paths = self.cell_paths.read().unwrap();
-                    if let Some(cell_source) = cell_paths.get(cell_name) {
-                        match child {
-                            None => ResolvedPath::Cell {
-                                name: cell_name.to_string(),
-                                real_path: cell_source.clone(),
-                            },
-                            Some(child_path) => ResolvedPath::CellChild {
-                                cell_name: cell_name.to_string(),
-                                real_path: cell_source.join(child_path),
-                            },
-                        }
-                    } else {
-                        ResolvedPath::NotFound
-                    }
+        if first == self.config.cell_prefix.as_str() {
+            let mut within = rest.components();
+            let Some(cell) = within.next() else {
+                return ResolvedPath::CellPrefix;
+            };
+            let name = cell.as_os_str().to_string_lossy().into_owned();
+            let Some(source) = self.cell_paths.read().unwrap().get(&name).cloned() else {
+                return ResolvedPath::NotFound;
+            };
+            let relative = within.as_path();
+            return if relative.as_os_str().is_empty() {
+                ResolvedPath::Cell {
+                    name,
+                    real_path: source,
+                }
+            } else {
+                ResolvedPath::CellChild {
+                    cell_name: name,
+                    relative: relative.to_path_buf(),
+                    real_path: source.join(relative),
                 }
             };
         }
 
         ResolvedPath::NotFound
     }
+
+    // -----------------------------------------------------------------------
+    // Reading
+    // -----------------------------------------------------------------------
+
+    /// The target of an entry the view itself serves as a symlink
+    fn view_symlink<'a>(&self, resolved: &'a ResolvedPath) -> Option<&'a Path> {
+        match resolved {
+            ResolvedPath::Cell { real_path, .. } if self.cell_symlinks => Some(real_path),
+            ResolvedPath::OutputMount {
+                real_path,
+                symlink: true,
+            }
+            | ResolvedPath::OutputChild {
+                real_path,
+                symlink: true,
+            } => Some(real_path),
+            _ => None,
+        }
+    }
+
+    /// The overlay copy of a cell file, if it has been edited
+    fn edited_path(&self, cell: &str, relative: &Path) -> Option<PathBuf> {
+        self.edit_overlay.as_ref()?.get_read_path(cell, relative)
+    }
+
+    fn is_editable(&self, cell: &str) -> bool {
+        self.edit_overlay
+            .as_ref()
+            .is_some_and(|overlay| overlay.is_cell_editable(cell))
+    }
+
+    fn attr_of(&self, resolved: &ResolvedPath) -> io::Result<FsAttr> {
+        if let Some(target) = self.view_symlink(resolved) {
+            let len = target.as_os_str().len() as u64;
+            return Ok(self.virtual_attr(8, S_IFLNK | 0o777, len));
+        }
+        let meta = match resolved {
+            ResolvedPath::Root => return Ok(self.virtual_attr(1, S_IFDIR | 0o755, 0)),
+            ResolvedPath::CellPrefix => return Ok(self.virtual_attr(3, S_IFDIR | 0o755, 0)),
+            ResolvedPath::VirtualFile { file } => {
+                let size = self.get_virtual_file_content(*file).len() as u64;
+                return Ok(self.virtual_attr(4 + *file as u64, S_IFREG | 0o444, size));
+            }
+            // The directories behind these may be named through a symlink
+            ResolvedPath::Source => fs::metadata(&self.repo_root)?,
+            ResolvedPath::Cell { real_path, .. } | ResolvedPath::OutputMount { real_path, .. } => {
+                fs::metadata(real_path)?
+            }
+            ResolvedPath::CellChild {
+                cell_name,
+                relative,
+                real_path,
+            } => match self.edited_path(cell_name, relative) {
+                Some(edited) => fs::symlink_metadata(edited)?,
+                None => fs::symlink_metadata(real_path)?,
+            },
+            ResolvedPath::SourceChild { real_path }
+            | ResolvedPath::OutputChild { real_path, .. } => fs::symlink_metadata(real_path)?,
+            ResolvedPath::NotFound => return Err(errno(libc::ENOENT)),
+        };
+        Ok(Self::metadata_attr(&meta))
+    }
+
+    /// Get the attributes of a path, on behalf of `op` (a lookup or a getattr)
+    pub fn getattr(&self, path: &Path, op: OperationType) -> io::Result<FsAttr> {
+        self.attr_of(&self.resolve_for(path, op)?)
+    }
+
+    /// List a directory, without `.` and `..`
+    pub fn readdir(&self, path: &Path) -> io::Result<Vec<FsDirEntry>> {
+        let resolved = self.resolve_for(path, OperationType::Readdir)?;
+        let real_path = match &resolved {
+            ResolvedPath::Root => {
+                let config = &self.config;
+                let names = [&config.source_dir_name, &config.cell_prefix]
+                    .into_iter()
+                    .map(String::as_str)
+                    .chain(ROOT_FILES.iter().map(|(name, _)| *name))
+                    .chain(config.output_mounts.iter().map(|om| om.mount_as.as_str()));
+                return Ok(self.view_entries(path, names));
+            }
+            ResolvedPath::CellPrefix => {
+                let mut names: Vec<String> =
+                    self.cell_paths.read().unwrap().keys().cloned().collect();
+                names.sort();
+                return Ok(self.view_entries(path, names.iter().map(String::as_str)));
+            }
+            ResolvedPath::Source => {
+                let mut entries = self.view_entries(path, [".buckconfig"]);
+                entries.extend(
+                    read_real_dir(&self.repo_root)?
+                        .into_iter()
+                        // The virtual .buckconfig takes precedence over a real one
+                        .filter(|e| e.name != ".buckconfig" && !self.is_excluded(&e.name)),
+                );
+                return Ok(entries);
+            }
+            ResolvedPath::SourceChild { real_path }
+            | ResolvedPath::Cell { real_path, .. }
+            | ResolvedPath::CellChild { real_path, .. }
+            | ResolvedPath::OutputMount { real_path, .. }
+            | ResolvedPath::OutputChild { real_path, .. } => real_path,
+            ResolvedPath::VirtualFile { .. } => return Err(errno(libc::ENOTDIR)),
+            ResolvedPath::NotFound => return Err(errno(libc::ENOENT)),
+        };
+        read_real_dir(real_path)
+    }
+
+    /// Entries the view itself puts in `dir`, less those with nothing behind them
+    fn view_entries<'a>(
+        &self,
+        dir: &Path,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<FsDirEntry> {
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let attr = self.attr_of(&self.resolve_path(dir.join(name))).ok()?;
+                Some(FsDirEntry {
+                    name: name.into(),
+                    kind: attr.mode & S_IFMT,
+                })
+            })
+            .collect()
+    }
+
+    /// Read the target of a symlink
+    pub fn readlink(&self, path: &Path) -> io::Result<PathBuf> {
+        let resolved = self.resolve_for(path, OperationType::Readlink)?;
+        if let Some(target) = self.view_symlink(&resolved) {
+            return Ok(target.to_path_buf());
+        }
+        match &resolved {
+            ResolvedPath::SourceChild { real_path }
+            | ResolvedPath::CellChild { real_path, .. }
+            | ResolvedPath::OutputChild { real_path, .. } => fs::read_link(real_path),
+            _ => Err(errno(libc::EINVAL)),
+        }
+    }
+
+    /// Open an existing file
+    pub fn open(&self, path: &Path, mode: OpenMode) -> io::Result<OpenFile> {
+        let op = if mode.write {
+            OperationType::Write
+        } else {
+            OperationType::Open
+        };
+        let resolved = self.resolve_for(path, op)?;
+        let class = Self::classify(&resolved);
+        let content = match resolved {
+            ResolvedPath::CellChild {
+                cell_name,
+                relative,
+                real_path,
+            } if self.is_editable(&cell_name) => {
+                if mode.write && mode.truncate {
+                    self.setattr(path, &AttrChanges::size(0))?;
+                }
+                Content::Editable {
+                    cell: cell_name,
+                    relative,
+                    original: real_path,
+                }
+            }
+            ResolvedPath::OutputChild { real_path, .. } => {
+                Content::Real(mode.options().open(real_path)?)
+            }
+            _ if mode.write => return Err(errno(libc::EROFS)),
+            ResolvedPath::VirtualFile { file } => {
+                Content::Virtual(self.get_virtual_file_content(file).into_bytes())
+            }
+            ResolvedPath::CellChild {
+                cell_name,
+                relative,
+                real_path,
+            } => Content::Real(File::open(
+                self.edited_path(&cell_name, &relative).unwrap_or(real_path),
+            )?),
+            ResolvedPath::SourceChild { real_path } => Content::Real(File::open(real_path)?),
+            ResolvedPath::Root
+            | ResolvedPath::Source
+            | ResolvedPath::CellPrefix
+            | ResolvedPath::Cell { .. }
+            | ResolvedPath::OutputMount { .. } => return Err(errno(libc::EISDIR)),
+            ResolvedPath::NotFound => return Err(errno(libc::ENOENT)),
+        };
+        Ok(OpenFile { content, class })
+    }
+
+    /// Read from an open file. Returns fewer bytes than asked only at its end.
+    pub fn read(&self, file: &OpenFile, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.check_policy(&file.class, OperationType::Read)?;
+        match &file.content {
+            Content::Virtual(bytes) => {
+                let rest = bytes.get(offset as usize..).unwrap_or_default();
+                let n = rest.len().min(buf.len());
+                buf[..n].copy_from_slice(&rest[..n]);
+                Ok(n)
+            }
+            Content::Real(real) => read_full(real, offset, buf),
+            Content::Editable {
+                cell,
+                relative,
+                original,
+            } => {
+                let edited = self.edited_path(cell, relative);
+                let real = File::open(edited.as_ref().unwrap_or(original))?;
+                read_full(&real, offset, buf)
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Writing
+    // -----------------------------------------------------------------------
+
+    /// The real path of an entry of an output mount, the only place where
+    /// entries can be created, removed or renamed
+    fn output_path(resolved: ResolvedPath) -> io::Result<PathBuf> {
+        match resolved {
+            ResolvedPath::OutputMount {
+                real_path,
+                symlink: false,
+            }
+            | ResolvedPath::OutputChild {
+                real_path,
+                symlink: false,
+            } => Ok(real_path),
+            _ => Err(errno(libc::EROFS)),
+        }
+    }
+
+    /// Resolve an output mount entry that `op` is about to change
+    pub fn writable_output(&self, path: &Path, op: OperationType) -> io::Result<PathBuf> {
+        Self::output_path(self.resolve_for(path, op)?)
+    }
+
+    /// The overlay copy of a file of an editable cell, made if there is none
+    fn overlay_file(&self, cell: &str, relative: &Path, original: &Path) -> io::Result<PathBuf> {
+        match &self.edit_overlay {
+            Some(overlay) if overlay.is_cell_editable(cell) => {
+                overlay.ensure_overlay(cell, relative, original)
+            }
+            _ => Err(errno(libc::EROFS)),
+        }
+    }
+
+    /// Create and open a file
+    pub fn create(&self, path: &Path, permissions: u32, mode: OpenMode) -> io::Result<OpenFile> {
+        let real_path = self.writable_output(path, OperationType::Create)?;
+        let mut options = mode.options();
+        if !mode.write {
+            // std refuses to create a file it doesn't open for writing
+            options.write(true);
+        }
+        let existed = real_path.exists();
+        let file = options
+            .create(true)
+            .create_new(mode.exclusive)
+            .mode(permissions & 0o7777)
+            .open(&real_path)?;
+        if !existed {
+            // The caller's umask is already applied; this undoes the daemon's
+            file.set_permissions(fs::Permissions::from_mode(permissions & 0o7777))?;
+        }
+        Ok(OpenFile {
+            content: Content::Real(file),
+            class: FileClass::OutputPassthrough,
+        })
+    }
+
+    /// Write all of `data` to an open file
+    pub fn write(&self, file: &OpenFile, offset: u64, data: &[u8]) -> io::Result<()> {
+        self.check_policy(&file.class, OperationType::Write)?;
+        match &file.content {
+            Content::Virtual(_) => Err(errno(libc::EROFS)),
+            Content::Real(real) => real.write_all_at(data, offset),
+            Content::Editable {
+                cell,
+                relative,
+                original,
+            } => {
+                let edited = self.overlay_file(cell, relative, original)?;
+                let real = File::options().write(true).open(edited)?;
+                real.write_all_at(data, offset)
+            }
+        }
+    }
+
+    /// Flush an open file to disk
+    pub fn sync(&self, file: &OpenFile, data_only: bool) -> io::Result<()> {
+        match &file.content {
+            Content::Virtual(_) => Ok(()),
+            Content::Real(real) if data_only => real.sync_data(),
+            Content::Real(real) => real.sync_all(),
+            Content::Editable { cell, relative, .. } => match self.edited_path(cell, relative) {
+                Some(edited) => File::open(edited)?.sync_all(),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// Change the attributes of a path. Either all of them are applied, or the
+    /// result is an error.
+    pub fn setattr(&self, path: &Path, changes: &AttrChanges) -> io::Result<()> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let real_path = match self.resolve_for(path, OperationType::Write)? {
+            ResolvedPath::CellChild {
+                cell_name,
+                relative,
+                real_path,
+            } => self.overlay_file(&cell_name, &relative, &real_path)?,
+            resolved => Self::output_path(resolved)?,
+        };
+        changes.apply_to_path(&real_path)
+    }
+
+    /// Change the attributes of an open file. `None` if it has to be reached
+    /// by path.
+    pub fn setattr_open(&self, file: &OpenFile, changes: &AttrChanges) -> Option<io::Result<()>> {
+        match &file.content {
+            Content::Real(real) if matches!(file.class, FileClass::OutputPassthrough) => {
+                Some(changes.apply_to_file(real))
+            }
+            _ => None,
+        }
+    }
+
+    /// The attributes of an open file on disk
+    pub fn getattr_open(&self, file: &OpenFile) -> Option<io::Result<FsAttr>> {
+        match &file.content {
+            Content::Real(real) => Some(real.metadata().map(|m| Self::metadata_attr(&m))),
+            _ => None,
+        }
+    }
+
+    pub fn mkdir(&self, path: &Path, permissions: u32) -> io::Result<()> {
+        let real_path = self.writable_output(path, OperationType::Create)?;
+        let mode = permissions & 0o7777;
+        fs::DirBuilder::new().mode(mode).create(&real_path)?;
+        // As in `create`, undo the daemon's umask
+        fs::set_permissions(&real_path, fs::Permissions::from_mode(mode))
+    }
+
+    pub fn symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
+        let real_path = self.writable_output(link, OperationType::Create)?;
+        std::os::unix::fs::symlink(target, real_path)
+    }
+
+    pub fn unlink(&self, path: &Path) -> io::Result<()> {
+        fs::remove_file(self.writable_output(path, OperationType::Unlink)?)
+    }
+
+    pub fn rmdir(&self, path: &Path) -> io::Result<()> {
+        fs::remove_dir(self.writable_output(path, OperationType::Unlink)?)
+    }
+
+    pub fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let real_from = self.writable_output(from, OperationType::Unlink)?;
+        let real_to = self.writable_output(to, OperationType::Create)?;
+        fs::rename(real_from, real_to)
+    }
+}
+
+/// The virtual files at the mount root
+const ROOT_FILES: [(&str, VirtualFile); 3] = [
+    (".buckconfig", VirtualFile::BuckConfig),
+    (".buckroot", VirtualFile::BuckRoot),
+    (".envrc", VirtualFile::Envrc),
+];
+
+fn read_real_dir(path: &Path) -> io::Result<Vec<FsDirEntry>> {
+    // An entry that can't be read (removed meanwhile, say) is left out
+    Ok(fs::read_dir(path)?
+        .flatten()
+        .filter_map(|entry| {
+            Some(FsDirEntry {
+                name: entry.file_name(),
+                kind: file_type_bits(entry.file_type().ok()?),
+            })
+        })
+        .collect())
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn file_type_bits(file_type: fs::FileType) -> u32 {
+    if file_type.is_dir() {
+        S_IFDIR
+    } else if file_type.is_symlink() {
+        S_IFLNK
+    } else if file_type.is_fifo() {
+        libc::S_IFIFO as u32
+    } else if file_type.is_socket() {
+        libc::S_IFSOCK as u32
+    } else if file_type.is_char_device() {
+        libc::S_IFCHR as u32
+    } else if file_type.is_block_device() {
+        libc::S_IFBLK as u32
+    } else {
+        S_IFREG
+    }
+}
+
+/// Fill `buf` from `offset`, stopping early only at the end of the file: the
+/// kernel takes a short read for the end
+fn read_full(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read_at(&mut buf[filled..], offset + filled as u64) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
 }
 
 /// Simple glob matching with `*` wildcard.
@@ -988,6 +1346,20 @@ mod tests {
     }
 
     #[test]
+    fn test_resolve_path_excluded() {
+        let config = CompositionConfig::new("/mnt", "/repo").with_excludes(vec![".env*".into()]);
+        let core = test_core(config, PathBuf::from("/repo"));
+        for path in ["/root/.envrc", "/root/.envs/dev"] {
+            assert!(matches!(core.resolve_path(path), ResolvedPath::NotFound));
+        }
+        // Only the first component under root/ is matched
+        assert!(matches!(
+            core.resolve_path("/root/src/.envrc"),
+            ResolvedPath::SourceChild { .. }
+        ));
+    }
+
+    #[test]
     fn test_resolve_path_virtual_buckconfig() {
         let config = CompositionConfig::new("/mnt", "/repo");
         let core = test_core(config, PathBuf::from("/repo"));
@@ -1052,9 +1424,11 @@ mod tests {
         match core.resolve_path("/external/godeps/vendor/foo/bar.go") {
             ResolvedPath::CellChild {
                 cell_name,
+                relative,
                 real_path,
             } => {
                 assert_eq!(cell_name, "godeps");
+                assert_eq!(relative, PathBuf::from("vendor/foo/bar.go"));
                 assert_eq!(
                     real_path,
                     PathBuf::from("/nix/store/godeps/vendor/foo/bar.go")
@@ -1072,5 +1446,147 @@ mod tests {
             core.resolve_path("/nonexistent"),
             ResolvedPath::NotFound
         ));
+    }
+
+    fn godeps_config() -> CompositionConfig {
+        CompositionConfig::new("/mnt", "/repo")
+            .with_cell(CellConfig::new("godeps", "/nix/store/old-godeps"))
+    }
+
+    /// A state machine in the middle of rebuilding godeps
+    fn building() -> Arc<ConsistencyStateMachine> {
+        let sm = Arc::new(ConsistencyStateMachine::new());
+        sm.set_ready().unwrap();
+        sm.trigger_update(vec!["godeps".into()]).unwrap();
+        sm.start_build(vec![PathBuf::from("/mnt/external/godeps")])
+            .unwrap();
+        sm
+    }
+
+    fn cell_check(policy: BoxedPolicy) -> io::Result<()> {
+        let core = FsCore::with_options(
+            godeps_config(),
+            PathBuf::from("/repo"),
+            building(),
+            policy,
+            CacheConfig::default(),
+        );
+        core.resolve_for(Path::new("/external/godeps"), OperationType::Read)
+            .map(drop)
+    }
+
+    #[test]
+    fn test_policy_decides_cell_access_during_a_build() {
+        use crate::policy::{CIPolicy, LenientPolicy};
+
+        assert!(cell_check(Box::new(LenientPolicy::new())).is_ok());
+        let error = cell_check(Box::new(CIPolicy::new())).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EAGAIN));
+    }
+
+    #[test]
+    fn test_classify() {
+        let config = godeps_config().with_output_mount("buck-out", std::env::temp_dir());
+        let core = test_core(config, PathBuf::from("/repo"));
+        let class = |path: &str| FsCore::classify(&core.resolve_path(path));
+
+        assert_eq!(class("/"), FileClass::VirtualDirectory);
+        assert_eq!(class("/external"), FileClass::VirtualDirectory);
+        assert_eq!(class("/.buckconfig"), FileClass::VirtualGenerated);
+        assert_eq!(class("/root/src"), FileClass::SourcePassthrough);
+        assert_eq!(class("/buck-out/v2"), FileClass::OutputPassthrough);
+        assert_eq!(
+            class("/external/godeps/vendor"),
+            FileClass::CellContent {
+                cell: "godeps".into()
+            }
+        );
+    }
+
+    #[test]
+    fn test_cell_update_changes_what_paths_resolve_to() {
+        use crate::state::CellUpdate;
+
+        let sm = building();
+        let core = FsCore::new(godeps_config(), PathBuf::from("/repo"), Arc::clone(&sm));
+        assert!(core.apply_pending_updates().is_none());
+
+        sm.build_complete_with_updates(vec![CellUpdate {
+            cell_name: "godeps".into(),
+            new_source_path: PathBuf::from("/nix/store/new-godeps"),
+            old_source_path: Some(PathBuf::from("/nix/store/old-godeps")),
+        }])
+        .unwrap();
+        assert_eq!(core.apply_pending_updates(), Some(1));
+        assert!(!core.has_pending_updates());
+
+        match core.resolve_path("/external/godeps") {
+            ResolvedPath::Cell { real_path, .. } => {
+                assert_eq!(real_path, PathBuf::from("/nix/store/new-godeps"));
+            }
+            other => panic!("expected Cell, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_unknown_layout_falls_back_to_buck2() {
+        let config = CompositionConfig::new("/mnt", "/repo").with_layout("unknown-layout");
+        assert_eq!(
+            test_core(config, PathBuf::from("/repo")).layout_name(),
+            "buck2"
+        );
+    }
+
+    #[test]
+    fn test_cells_can_be_served_as_symlinks() {
+        let core = test_core(godeps_config(), PathBuf::from("/repo")).with_cell_symlinks();
+        let path = Path::new("/external/godeps");
+        let target = PathBuf::from("/nix/store/old-godeps");
+
+        let attr = core.getattr(path, OperationType::Getattr).unwrap();
+        assert_eq!(attr.mode & S_IFMT, S_IFLNK);
+        assert_eq!(attr.size, target.as_os_str().len() as u64);
+        assert_eq!(core.readlink(path).unwrap(), target);
+        let entries = core.readdir(Path::new("/external")).unwrap();
+        assert_eq!(entries[0].kind, S_IFLNK);
+    }
+
+    /// The path-based way through a file, as the libfuse3 FFI takes it
+    #[test]
+    fn test_path_based_operations() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let config = CompositionConfig::new("/mnt", temp.path())
+            .with_output_mount("buck-out", temp.path().join("out"));
+        let core = test_core(config, temp.path().to_path_buf());
+        let path = Path::new("/buck-out/dir/file");
+        let write = OpenMode {
+            write: true,
+            ..OpenMode::default()
+        };
+        let read = |path: &Path| {
+            let mut buf = [0; 64];
+            let file = core.open(path, OpenMode::from_flags(libc::O_RDONLY))?;
+            let n = core.read(&file, 1, &mut buf)?;
+            io::Result::Ok(buf[..n].to_vec())
+        };
+
+        core.mkdir(Path::new("/buck-out/dir"), 0o755).unwrap();
+        core.create(path, 0o644, write).unwrap();
+        let file = core.open(path, write).unwrap();
+        core.write(&file, 0, b"content").unwrap();
+        assert_eq!(read(path).unwrap(), b"ontent");
+        core.setattr(path, &AttrChanges::size(3)).unwrap();
+        assert_eq!(read(path).unwrap(), b"on");
+
+        let renamed = Path::new("/buck-out/renamed");
+        core.rename(path, renamed).unwrap();
+        let error = read(path).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+        core.unlink(renamed).unwrap();
+        core.rmdir(Path::new("/buck-out/dir")).unwrap();
+        assert!(core.readdir(Path::new("/buck-out")).unwrap().is_empty());
+
+        let outside = core.mkdir(Path::new("/root/dir"), 0o755).unwrap_err();
+        assert_eq!(outside.raw_os_error(), Some(libc::EROFS));
     }
 }

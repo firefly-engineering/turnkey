@@ -64,7 +64,7 @@ ctrlc = "3.4"
 dirs = "5.0"
 env_logger = "0.11"
 flate2 = "1.1"
-fuser = { version = "0.17", features = ["libfuse"] }
+fuser = "0.23"
 glob = "0.3"
 itoa = "1.0"
 libc = "0.2"

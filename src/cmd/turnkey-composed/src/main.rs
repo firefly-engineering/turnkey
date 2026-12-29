@@ -88,7 +88,7 @@ enum Commands {
         exclude: Vec<String>,
 
         /// Output directories to mount: name:real_path (repeatable)
-        /// Example: --output build:/tmp/buck-out --output cargo-target:/tmp/cargo-target
+        /// Example: --output buck-out:/tmp/buck-out --output cargo-target:/tmp/cargo-target
         #[arg(long)]
         output: Vec<String>,
 
@@ -188,7 +188,7 @@ fn main() -> Result<()> {
             })?;
 
             // Build composition config
-            let composition_config = if let Some(config_path) = config {
+            let mut composition_config = if let Some(config_path) = config {
                 // Explicit config file
                 let compose =
                     ComposeFile::read(&config_path).map_err(|e| anyhow::anyhow!("{}", e))?;
@@ -205,20 +205,19 @@ fn main() -> Result<()> {
                 let mp = mount_point.ok_or_else(|| anyhow::anyhow!("--mount-point is required"))?;
                 let rr = repo_root.ok_or_else(|| anyhow::anyhow!("--repo-root is required"))?;
                 let nix = CliNixClient::new(&rr);
-                let mut cfg = discover::build_and_configure(&nix, &mp, &rr)
-                    .map_err(|e| anyhow::anyhow!("{}", e))?;
-                if !exclude.is_empty() {
-                    cfg = cfg.with_excludes(exclude);
-                }
-                for o in &output {
-                    if let Some((name, path)) = o.split_once(':') {
-                        cfg = cfg.with_output_mount(name, path);
-                    } else {
-                        warn!("Invalid --output format '{}', expected name:path", o);
-                    }
-                }
-                cfg
+                discover::build_and_configure(&nix, &mp, &rr)
+                    .map_err(|e| anyhow::anyhow!("{}", e))?
             };
+            if !exclude.is_empty() {
+                composition_config = composition_config.with_excludes(exclude);
+            }
+            for o in &output {
+                if let Some((name, path)) = o.split_once(':') {
+                    composition_config = composition_config.with_output_mount(name, path);
+                } else {
+                    warn!("Invalid --output format '{}', expected name:path", o);
+                }
+            }
 
             // Generate VCS wrappers if requested
             if !vcs_wrap.is_empty() {

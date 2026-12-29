@@ -56,13 +56,14 @@ characteristics:
 | Class               | Description                 | Examples                        |
 | ------------------- | --------------------------- | ------------------------------- |
 | `SourcePassthrough` | Repository source files     | `src/main.rs`, `docs/README.md` |
+| `OutputPassthrough` | Files of an output mount    | `buck-out/v2/...`               |
 | `CellContent`       | Dependency cell content     | `external/godeps/vendor/...`    |
 | `VirtualGenerated`  | Generated virtual files     | `.buckconfig`, `.buckroot`      |
 | `VirtualDirectory`  | Virtual directory structure | Mount root, cell prefix         |
 | `EditLayer`         | User modifications (future) | Local patches to dependencies   |
 
-**Key insight:** `SourcePassthrough` and virtual files are always accessible
-regardless of system state. Only `CellContent` access is subject to policy
+**Key insight:** `SourcePassthrough`, `OutputPassthrough` and virtual files are
+always accessible regardless of system state. Only `CellContent` access is subject to policy
 decisions.
 
 ### System States
@@ -95,7 +96,7 @@ Settled ──manifest change──► Syncing ──nix build──► Building
 | `Readdir`                     | Read directory entries        |
 | `Readlink`                    | Read symbolic link target     |
 | `Open` / `Opendir`            | Open file/directory           |
-| `Write` / `Create` / `Unlink` | Write operations (future)     |
+| `Write` / `Create` / `Unlink` | Write operations              |
 
 ## Built-in Policies
 

@@ -1,22 +1,26 @@
 //! FUSE-T operation callbacks
 //!
-//! Each callback retrieves FsCore from fuse_get_context()->private_data,
+//! Each callback retrieves FsCore from a global pointer (see CORE_PTR),
 //! converts C paths to Rust, delegates to FsCore, and converts results back.
+//! What the view contains and what may be done with it is decided in FsCore,
+//! but for two workarounds: `fuse_setattr`, which accepts changes without
+//! applying them, and `rmdir_with_leftovers`.
 
 #![cfg(target_os = "macos")]
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::ffi::{CStr, CString, c_void};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io;
 use std::os::raw::{c_char, c_int};
-use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::ptr;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::bindings;
 use super::metrics;
-use crate::fuse::fs_core::{FsCore, ResolvedPath, VirtualFile};
+use crate::fuse::fs_core::{AttrChanges, FsAttr, FsCore, OpenMode};
+use crate::policy::OperationType;
 
 /// Global pointer to the FsCore instance.
 ///
@@ -44,102 +48,54 @@ unsafe fn get_core<'a>() -> &'a FsCore {
     &*CORE_PTR.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// Convert a C path pointer to a Rust `&str`.
+/// Convert a C path pointer to a Rust path.
 ///
 /// # Safety
 /// `path` must be a valid null-terminated C string.
-unsafe fn path_str<'a>(path: *const c_char) -> Result<&'a str, c_int> {
-    CStr::from_ptr(path).to_str().map_err(|_| -libc::EINVAL)
-}
-
-/// Get current time as seconds since epoch.
-fn now_secs() -> libc::time_t {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as libc::time_t)
-        .unwrap_or(0)
-}
-
-/// Build a `fuse_darwin_timespec` from a Unix epoch second value.
-fn ts(secs: libc::time_t) -> bindings::fuse_darwin_timespec {
-    bindings::fuse_darwin_timespec {
-        tv_sec: secs as i64,
-        tv_nsec: 0,
+unsafe fn to_path<'a>(path: *const c_char) -> io::Result<&'a Path> {
+    match CStr::from_ptr(path).to_str() {
+        Ok(path) => Ok(Path::new(path)),
+        Err(_) => Err(io::Error::from_raw_os_error(libc::EINVAL)),
     }
 }
 
-/// Fill a `fuse_darwin_attr` buffer with directory attributes.
-unsafe fn fill_dir_stat(stbuf: *mut bindings::fuse_darwin_attr, ino: u64, uid: u32, gid: u32) {
-    let now = now_secs();
-    (*stbuf).ino = ino;
-    (*stbuf).mode = libc::S_IFDIR | 0o755;
-    (*stbuf).nlink = 2;
-    (*stbuf).size = 4096;
-    (*stbuf).uid = uid;
-    (*stbuf).gid = gid;
-    (*stbuf).blksize = 4096;
-    (*stbuf).blocks = 8;
-    (*stbuf).atimespec = ts(now);
-    (*stbuf).mtimespec = ts(now);
-    (*stbuf).ctimespec = ts(now);
+/// The callback result for an error: its negated errno
+fn neg_errno(e: io::Error) -> c_int {
+    -(e.raw_os_error().unwrap_or(libc::EIO))
 }
 
-/// Fill a `fuse_darwin_attr` buffer with virtual-file attributes.
-unsafe fn fill_virtual_file_stat(
-    stbuf: *mut bindings::fuse_darwin_attr,
-    ino: u64,
-    size: u64,
-    uid: u32,
-    gid: u32,
-) {
-    let now = now_secs();
-    (*stbuf).ino = ino;
-    (*stbuf).mode = libc::S_IFREG | 0o444;
-    (*stbuf).nlink = 1;
-    (*stbuf).size = size as libc::off_t;
-    (*stbuf).uid = uid;
-    (*stbuf).gid = gid;
-    (*stbuf).blksize = 4096;
-    (*stbuf).atimespec = ts(now);
-    (*stbuf).mtimespec = ts(now);
-    (*stbuf).ctimespec = ts(now);
+/// The callback result for an operation that returns nothing
+fn status(result: io::Result<()>) -> c_int {
+    match result {
+        Ok(()) => 0,
+        Err(e) => neg_errno(e),
+    }
 }
 
-/// Fill a `fuse_darwin_attr` buffer with symlink attributes.
-unsafe fn fill_symlink_stat(
-    stbuf: *mut bindings::fuse_darwin_attr,
-    ino: u64,
-    target_len: usize,
-    uid: u32,
-    gid: u32,
-) {
-    let now = now_secs();
-    (*stbuf).ino = ino;
-    (*stbuf).mode = libc::S_IFLNK | 0o777;
-    (*stbuf).nlink = 1;
-    (*stbuf).size = target_len as libc::off_t;
-    (*stbuf).uid = uid;
-    (*stbuf).gid = gid;
-    (*stbuf).atimespec = ts(now);
-    (*stbuf).mtimespec = ts(now);
-    (*stbuf).ctimespec = ts(now);
+/// Build a `fuse_darwin_timespec`
+fn ts(time: SystemTime) -> bindings::fuse_darwin_timespec {
+    let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    bindings::fuse_darwin_timespec {
+        tv_sec: since_epoch.as_secs() as i64,
+        tv_nsec: since_epoch.subsec_nanos() as _,
+    }
 }
 
-/// Fill a `fuse_darwin_attr` buffer from `fs::Metadata`. Note macFUSE's
-/// attr struct has no `dev` field (only `rdev`); we drop the device id.
-unsafe fn fill_stat_from_metadata(stbuf: *mut bindings::fuse_darwin_attr, meta: &fs::Metadata) {
-    (*stbuf).ino = meta.ino();
-    (*stbuf).mode = meta.mode() as libc::mode_t;
-    (*stbuf).nlink = meta.nlink() as libc::nlink_t;
-    (*stbuf).uid = meta.uid();
-    (*stbuf).gid = meta.gid();
-    (*stbuf).rdev = meta.rdev() as libc::dev_t;
-    (*stbuf).size = meta.size() as libc::off_t;
-    (*stbuf).blksize = meta.blksize() as libc::blksize_t;
-    (*stbuf).blocks = meta.blocks() as libc::blkcnt_t;
-    (*stbuf).atimespec = ts(meta.atime() as libc::time_t);
-    (*stbuf).mtimespec = ts(meta.mtime() as libc::time_t);
-    (*stbuf).ctimespec = ts(meta.ctime() as libc::time_t);
+/// Fill a `fuse_darwin_attr` buffer. Note macFUSE's attr struct has no `dev`
+/// field (only `rdev`).
+unsafe fn fill_attr(stbuf: *mut bindings::fuse_darwin_attr, attr: &FsAttr) {
+    (*stbuf).ino = attr.ino;
+    (*stbuf).mode = attr.mode as libc::mode_t;
+    (*stbuf).nlink = attr.nlink as libc::nlink_t;
+    (*stbuf).uid = attr.uid;
+    (*stbuf).gid = attr.gid;
+    (*stbuf).rdev = attr.rdev as libc::dev_t;
+    (*stbuf).size = attr.size as libc::off_t;
+    (*stbuf).blksize = attr.blksize as libc::blksize_t;
+    (*stbuf).blocks = attr.blocks as libc::blkcnt_t;
+    (*stbuf).atimespec = ts(attr.atime);
+    (*stbuf).mtimespec = ts(attr.mtime);
+    (*stbuf).ctimespec = ts(attr.ctime);
 }
 
 // ---------------------------------------------------------------------------
@@ -174,71 +130,16 @@ unsafe extern "C" fn fuse_getattr(
 ) -> c_int {
     timed!(getattr);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
 
     // Zero the stat buffer
     ptr::write_bytes(stbuf, 0, 1);
 
-    let resolved = core.resolve_path(path);
-    match resolved {
-        ResolvedPath::Root => {
-            fill_dir_stat(stbuf, 1, core.uid, core.gid);
+    match to_path(path).and_then(|path| core.getattr(path, OperationType::Getattr)) {
+        Ok(attr) => {
+            fill_attr(stbuf, &attr);
             0
         }
-        ResolvedPath::Source => {
-            fill_dir_stat(stbuf, 2, core.uid, core.gid);
-            0
-        }
-        ResolvedPath::CellPrefix => {
-            fill_dir_stat(stbuf, 3, core.uid, core.gid);
-            0
-        }
-        ResolvedPath::VirtualFile { file } => {
-            let ino = match file {
-                VirtualFile::BuckConfig => 4,
-                VirtualFile::BuckRoot => 5,
-                VirtualFile::Envrc => 6,
-                VirtualFile::RootCellBuckConfig => 7,
-            };
-            let content = core.get_virtual_file_content(file);
-            fill_virtual_file_stat(stbuf, ino, content.len() as u64, core.uid, core.gid);
-            0
-        }
-        ResolvedPath::Cell { real_path, .. } => {
-            // Expose cells as symlinks to their real Nix store paths.
-            // This allows the kernel to follow the symlink and read cell
-            // contents directly from the store, bypassing FUSE entirely.
-            let target = real_path.to_string_lossy();
-            fill_symlink_stat(stbuf, 100, target.len(), core.uid, core.gid);
-            0
-        }
-        ResolvedPath::OutputMount {
-            real_path,
-            symlink: true,
-        }
-        | ResolvedPath::OutputChild {
-            real_path,
-            symlink: true,
-        } => {
-            // Symlink output mounts (e.g., bin/) bypass FUSE
-            let target = real_path.to_string_lossy();
-            fill_symlink_stat(stbuf, 101, target.len(), core.uid, core.gid);
-            0
-        }
-        ResolvedPath::SourceChild { real_path }
-        | ResolvedPath::CellChild { real_path, .. }
-        | ResolvedPath::OutputMount { real_path, .. }
-        | ResolvedPath::OutputChild { real_path, .. } => match fs::symlink_metadata(&real_path) {
-            Ok(meta) => {
-                fill_stat_from_metadata(stbuf, &meta);
-                0
-            }
-            Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-        },
-        ResolvedPath::NotFound => -libc::ENOENT,
+        Err(e) => neg_errno(e),
     }
 }
 
@@ -252,11 +153,6 @@ unsafe extern "C" fn fuse_readdir(
 ) -> c_int {
     timed!(readdir);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-
     // macFUSE's FSKit dispatcher can invoke readdir with a null filler
     // (the libfuse signature is `Option<fn>`). Bail out cleanly rather than
     // panicking on unwrap.
@@ -269,66 +165,18 @@ unsafe extern "C" fn fuse_readdir(
         }
     };
 
-    fill(".");
-    fill("..");
-
-    match core.resolve_path(path) {
-        ResolvedPath::Root => {
-            fill(&core.config.source_dir_name);
-            fill(&core.config.cell_prefix);
-            fill(".buckconfig");
-            fill(".buckroot");
-            fill(".envrc");
-            for om in &core.config.output_mounts {
-                fill(&om.mount_as);
+    match to_path(path).and_then(|path| core.readdir(path)) {
+        Ok(entries) => {
+            fill(".");
+            fill("..");
+            for entry in entries {
+                if let Some(name) = entry.name.to_str() {
+                    fill(name);
+                }
             }
             0
         }
-        ResolvedPath::Source => {
-            // Virtual .buckconfig for the root cell (sets buildfile name)
-            fill(".buckconfig");
-            match fs::read_dir(&core.repo_root) {
-                Ok(entries) => {
-                    for entry in entries.flatten() {
-                        if let Some(name) = entry.file_name().to_str() {
-                            // Skip the real .buckconfig (virtual one takes precedence)
-                            if name == ".buckconfig" {
-                                continue;
-                            }
-                            if !core.is_excluded(name) {
-                                fill(name);
-                            }
-                        }
-                    }
-                    0
-                }
-                Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-            }
-        }
-        ResolvedPath::CellPrefix => {
-            let cell_paths = core.cell_paths.read().unwrap();
-            for name in cell_paths.keys() {
-                fill(name);
-            }
-            0
-        }
-        ResolvedPath::SourceChild { real_path }
-        | ResolvedPath::Cell { real_path, .. }
-        | ResolvedPath::CellChild { real_path, .. }
-        | ResolvedPath::OutputMount { real_path, .. }
-        | ResolvedPath::OutputChild { real_path, .. } => match fs::read_dir(&real_path) {
-            Ok(entries) => {
-                for entry in entries.flatten() {
-                    if let Some(name) = entry.file_name().to_str() {
-                        fill(name);
-                    }
-                }
-                0
-            }
-            Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-        },
-        ResolvedPath::VirtualFile { .. } => -libc::ENOTDIR,
-        ResolvedPath::NotFound => -libc::ENOENT,
+        Err(e) => neg_errno(e),
     }
 }
 
@@ -362,46 +210,17 @@ unsafe extern "C" fn fuse_read(
 ) -> c_int {
     timed!(read);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
+    let buf = std::slice::from_raw_parts_mut(buf as *mut u8, size);
+    let open_mode = OpenMode {
+        read: true,
+        ..OpenMode::default()
     };
-
-    match core.resolve_path(path) {
-        ResolvedPath::VirtualFile { file } => {
-            let content = core.get_virtual_file_content(file);
-            let bytes = content.as_bytes();
-            let off = offset as usize;
-            if off >= bytes.len() {
-                return 0;
-            }
-            let available = &bytes[off..];
-            let to_copy = available.len().min(size);
-            ptr::copy_nonoverlapping(available.as_ptr(), buf as *mut u8, to_copy);
-            to_copy as c_int
-        }
-        ResolvedPath::SourceChild { real_path }
-        | ResolvedPath::CellChild { real_path, .. }
-        | ResolvedPath::OutputChild { real_path, .. } => {
-            let mut file = match std::fs::File::open(&real_path) {
-                Ok(f) => f,
-                Err(e) => return -(e.raw_os_error().unwrap_or(libc::EIO)),
-            };
-            if let Err(e) = file.seek(SeekFrom::Start(offset as u64)) {
-                return -(e.raw_os_error().unwrap_or(libc::EIO));
-            }
-            let slice = std::slice::from_raw_parts_mut(buf as *mut u8, size);
-            match file.read(slice) {
-                Ok(n) => n as c_int,
-                Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-            }
-        }
-        ResolvedPath::Root
-        | ResolvedPath::Source
-        | ResolvedPath::CellPrefix
-        | ResolvedPath::Cell { .. }
-        | ResolvedPath::OutputMount { .. } => -libc::EISDIR,
-        ResolvedPath::NotFound => -libc::ENOENT,
+    let result = to_path(path)
+        .and_then(|path| core.open(path, open_mode))
+        .and_then(|file| core.read(&file, offset as u64, buf));
+    match result {
+        Ok(n) => n as c_int,
+        Err(e) => neg_errno(e),
     }
 }
 
@@ -429,31 +248,9 @@ unsafe extern "C" fn fuse_readlink(
 ) -> c_int {
     timed!(readlink);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-
-    match core.resolve_path(path) {
-        ResolvedPath::Cell { real_path, .. } => {
-            copy_link_target(buf, size, real_path.as_os_str().as_encoded_bytes())
-        }
-        ResolvedPath::OutputMount {
-            real_path,
-            symlink: true,
-        }
-        | ResolvedPath::OutputChild {
-            real_path,
-            symlink: true,
-        } => copy_link_target(buf, size, real_path.as_os_str().as_encoded_bytes()),
-        ResolvedPath::SourceChild { real_path }
-        | ResolvedPath::CellChild { real_path, .. }
-        | ResolvedPath::OutputChild { real_path, .. } => match fs::read_link(&real_path) {
-            Ok(target) => copy_link_target(buf, size, target.as_os_str().as_encoded_bytes()),
-            Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-        },
-        ResolvedPath::NotFound => -libc::ENOENT,
-        _ => -libc::EINVAL,
+    match to_path(path).and_then(|path| core.readlink(path)) {
+        Ok(target) => copy_link_target(buf, size, target.as_os_str().as_encoded_bytes()),
+        Err(e) => neg_errno(e),
     }
 }
 
@@ -503,91 +300,44 @@ unsafe extern "C" fn fuse_destroy(_private_data: *mut c_void) {
     metrics::report();
 }
 
-/// Get the real path for a writable resolved path, or return EROFS
-fn writable_real_path(resolved: &ResolvedPath) -> Result<&std::path::Path, c_int> {
-    match resolved {
-        ResolvedPath::OutputMount {
-            real_path,
-            symlink: false,
-        }
-        | ResolvedPath::OutputChild {
-            real_path,
-            symlink: false,
-        } => Ok(real_path),
-        _ => Err(-libc::EROFS),
-    }
-}
-
-unsafe extern "C" fn fuse_mkdir(path: *const c_char, _mode: libc::mode_t) -> c_int {
+unsafe extern "C" fn fuse_mkdir(path: *const c_char, mode: libc::mode_t) -> c_int {
     timed!(mkdir);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::fs::create_dir(real) {
-        Ok(()) => 0,
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-    }
+    status(to_path(path).and_then(|path| core.mkdir(path, mode as u32)))
 }
 
 unsafe extern "C" fn fuse_unlink(path: *const c_char) -> c_int {
     timed!(unlink);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::fs::remove_file(real) {
-        Ok(()) => 0,
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
+    status(to_path(path).and_then(|path| core.unlink(path)))
+}
+
+/// Remove a directory, along with stale entries that would keep it.
+///
+/// FUSE-T's NFS caching can leave entries behind (e.g., .DS_Store, ._
+/// AppleDouble files), so a directory that isn't empty is emptied and retried.
+fn rmdir_with_leftovers(core: &FsCore, path: &Path) -> io::Result<()> {
+    match core.rmdir(path) {
+        Err(e) if e.raw_os_error() == Some(libc::ENOTEMPTY) => {
+            let real = core.writable_output(path, OperationType::Unlink)?;
+            for entry in fs::read_dir(&real)?.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    fs::remove_dir_all(&p).ok();
+                } else {
+                    fs::remove_file(&p).ok();
+                }
+            }
+            core.rmdir(path)
+        }
+        result => result,
     }
 }
 
 unsafe extern "C" fn fuse_rmdir(path: *const c_char) -> c_int {
     timed!(rmdir);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::fs::remove_dir(real) {
-        Ok(()) => 0,
-        Err(e) if e.raw_os_error() == Some(libc::ENOTEMPTY) => {
-            // FUSE-T NFS caching can leave stale entries (e.g., .DS_Store,
-            // ._ AppleDouble files). Clean them up and retry.
-            if let Ok(entries) = std::fs::read_dir(real) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    if p.is_dir() {
-                        std::fs::remove_dir_all(&p).ok();
-                    } else {
-                        std::fs::remove_file(&p).ok();
-                    }
-                }
-            }
-            match std::fs::remove_dir(real) {
-                Ok(()) => 0,
-                Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-            }
-        }
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-    }
+    status(to_path(path).and_then(|path| rmdir_with_leftovers(core, path)))
 }
 
 unsafe extern "C" fn fuse_create(
@@ -597,28 +347,13 @@ unsafe extern "C" fn fuse_create(
 ) -> c_int {
     timed!(create);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
+    let open_mode = OpenMode {
+        write: true,
+        truncate: true,
+        ..OpenMode::default()
     };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::fs::File::create(real) {
-        Ok(_) => {
-            // Set the requested permissions
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let perms = std::fs::Permissions::from_mode(mode as u32);
-                std::fs::set_permissions(real, perms).ok();
-            }
-            0
-        }
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-    }
+    let result = to_path(path).and_then(|path| core.create(path, mode as u32, open_mode));
+    status(result.map(drop))
 }
 
 unsafe extern "C" fn fuse_write(
@@ -630,28 +365,17 @@ unsafe extern "C" fn fuse_write(
 ) -> c_int {
     timed!(write);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-
-    use std::io::Write;
-    let mut file = match std::fs::OpenOptions::new().write(true).open(real) {
-        Ok(f) => f,
-        Err(e) => return -(e.raw_os_error().unwrap_or(libc::EIO)),
-    };
-    if let Err(e) = file.seek(SeekFrom::Start(offset as u64)) {
-        return -(e.raw_os_error().unwrap_or(libc::EIO));
-    }
     let data = std::slice::from_raw_parts(buf as *const u8, size);
-    match file.write(data) {
-        Ok(n) => n as c_int,
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
+    let open_mode = OpenMode {
+        write: true,
+        ..OpenMode::default()
+    };
+    let result = to_path(path)
+        .and_then(|path| core.open(path, open_mode))
+        .and_then(|file| core.write(&file, offset as u64, data));
+    match result {
+        Ok(()) => size as c_int,
+        Err(e) => neg_errno(e),
     }
 }
 
@@ -662,22 +386,8 @@ unsafe extern "C" fn fuse_truncate(
 ) -> c_int {
     timed!(truncate);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::fs::File::options().write(true).open(real) {
-        Ok(f) => match f.set_len(size as u64) {
-            Ok(()) => 0,
-            Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-        },
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-    }
+    let changes = AttrChanges::size(size as u64);
+    status(to_path(path).and_then(|path| core.setattr(path, &changes)))
 }
 
 unsafe extern "C" fn fuse_chmod(
@@ -687,28 +397,11 @@ unsafe extern "C" fn fuse_chmod(
 ) -> c_int {
     timed!(chmod);
     let core = get_core();
-    let path = match path_str(path) {
-        Ok(p) => p,
-        Err(e) => return e,
+    let changes = AttrChanges {
+        mode: Some(mode as u32),
+        ..AttrChanges::default()
     };
-    let resolved = core.resolve_path(path);
-    let real = match writable_real_path(&resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(mode as u32);
-        match std::fs::set_permissions(real, perms) {
-            Ok(()) => 0,
-            Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        0
-    }
+    status(to_path(path).and_then(|path| core.setattr(path, &changes)))
 }
 
 unsafe extern "C" fn fuse_rename(
@@ -718,50 +411,13 @@ unsafe extern "C" fn fuse_rename(
 ) -> c_int {
     timed!(rename);
     let core = get_core();
-    let from_path = match path_str(from) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let to_path = match path_str(to) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let from_resolved = core.resolve_path(from_path);
-    let to_resolved = core.resolve_path(to_path);
-    let from_real = match writable_real_path(&from_resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let to_real = match writable_real_path(&to_resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::fs::rename(from_real, to_real) {
-        Ok(()) => 0,
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-    }
+    status(to_path(from).and_then(|from| core.rename(from, to_path(to)?)))
 }
 
 unsafe extern "C" fn fuse_symlink(from: *const c_char, to: *const c_char) -> c_int {
     timed!(symlink);
     let core = get_core();
-    let to_path = match path_str(to) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let to_resolved = core.resolve_path(to_path);
-    let to_real = match writable_real_path(&to_resolved) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    let from_str = match path_str(from) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    match std::os::unix::fs::symlink(from_str, to_real) {
-        Ok(()) => 0,
-        Err(e) => -(e.raw_os_error().unwrap_or(libc::EIO)),
-    }
+    status(to_path(from).and_then(|target| core.symlink(target, to_path(to)?)))
 }
 
 // ---------------------------------------------------------------------------

@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use fuser::{Config, MountOption};
+use fuser::{Config, MountOption, Session};
 use log::{debug, error, info};
 
 use super::filesystem::CompositionFs;
+use super::fs_core::FsCore;
 use super::platform::{self, Platform};
 use crate::state::ConsistencyStateMachine;
 use crate::{BackendStatus, CellMapping, CompositionBackend, CompositionConfig, Error, Result};
@@ -74,6 +75,11 @@ impl FuseBackend {
     /// Get the repository root path
     fn repo_root(&self) -> PathBuf {
         self.config.repo_root.clone()
+    }
+
+    /// The directory of the mount that holds the cells
+    fn cells_dir(&self) -> PathBuf {
+        self.config.mount_point.join(&self.config.cell_prefix)
     }
 
     /// Create the mount point directory if it doesn't exist
@@ -146,61 +152,37 @@ impl CompositionBackend for FuseBackend {
 
         info!("Mounting FUSE filesystem at {:?}", mount_point);
 
-        // Start the FUSE thread - create session and run it in the thread
+        let core = FsCore::new(config, repo_root, Arc::clone(&self.state_machine));
+        let mut options = Config::default();
+        options.mount_options = vec![MountOption::FSName("turnkey".to_string())];
+
+        // This mounts the filesystem. From then on the kernel queues requests
+        // for the session loop below to answer.
+        let session = match Session::new(CompositionFs::new(core), &mount_point, &options) {
+            Ok(session) => session,
+            Err(e) => {
+                error!("FUSE mount failed: {}", e);
+                *self.status.lock().unwrap() = BackendStatus::Stopped;
+                return Err(Error::FuseMountFailed(e.to_string()));
+            }
+        };
+        *self.status.lock().unwrap() = BackendStatus::Ready;
+
         let status = Arc::clone(&self.status);
         let should_stop = Arc::clone(&self.should_stop);
-        let state_machine = Arc::clone(&self.state_machine);
-
-        let handle = thread::spawn(move || {
-            // Create mount options - try minimal first (allow_other requires system config)
-            let mut options = Config::default();
-            options.mount_options =
-                vec![MountOption::FSName("turnkey".to_string()), MountOption::RO];
-
-            // Create the filesystem
-            let fs = CompositionFs::new(config, repo_root, state_machine);
-
-            // Update status to ready
-            {
-                let mut s = status.lock().unwrap();
-                *s = BackendStatus::Ready;
-            }
-
+        self.fuse_thread = Some(thread::spawn(move || {
             debug!("Starting FUSE session event loop");
 
-            // Run the FUSE session - this blocks until unmounted
-            if let Err(e) = fuser::mount2(fs, &mount_point, &options) {
+            // This blocks until the filesystem is unmounted
+            if let Err(e) = session.run() {
                 if !should_stop.load(Ordering::SeqCst) {
                     error!("FUSE session error: {}", e);
-                    let mut s = status.lock().unwrap();
-                    *s = BackendStatus::Error {
-                        message: format!("FUSE mount failed: {}", e),
-                        recoverable: false,
-                    };
                 }
             }
 
             debug!("FUSE session ended");
-
-            // Update status to stopped
-            {
-                let mut s = status.lock().unwrap();
-                *s = BackendStatus::Stopped;
-            }
-        });
-
-        self.fuse_thread = Some(handle);
-
-        // Wait briefly for the mount to be ready
-        thread::sleep(Duration::from_millis(100));
-
-        // Check if mount succeeded
-        let status = self.status();
-        if status.is_error() {
-            if let BackendStatus::Error { message, .. } = status {
-                return Err(Error::FuseMountFailed(message));
-            }
-        }
+            *status.lock().unwrap() = BackendStatus::Stopped;
+        }));
 
         Ok(())
     }
@@ -264,19 +246,14 @@ impl CompositionBackend for FuseBackend {
             .cells
             .iter()
             .find(|c| c.name == cell_name)
-            .map(|_| self.config.mount_point.join("external").join(cell_name))
+            .map(|_| self.cells_dir().join(cell_name))
     }
 
     fn cell_mappings(&self) -> Vec<CellMapping> {
         self.config
             .cells
             .iter()
-            .map(|c| {
-                CellMapping::new(
-                    c.name.clone(),
-                    self.config.mount_point.join("external").join(&c.name),
-                )
-            })
+            .map(|c| CellMapping::new(c.name.clone(), self.cells_dir().join(&c.name)))
             .collect()
     }
 

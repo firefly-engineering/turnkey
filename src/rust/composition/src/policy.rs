@@ -61,12 +61,7 @@
 
 use std::time::Duration;
 
-// Standard POSIX errno values - defined here to avoid libc dependency
-// when the fuse feature is disabled
-/// Resource temporarily unavailable (POSIX EAGAIN)
-pub const EAGAIN: i32 = 11;
-/// Device or resource busy (POSIX EBUSY)
-pub const EBUSY: i32 = 16;
+pub use libc::{EAGAIN, EBUSY};
 
 /// Classification of files/paths in the composition view
 ///
@@ -79,6 +74,12 @@ pub enum FileClass {
     /// These are always accessible regardless of system state.
     /// Examples: src/main.rs, docs/README.md
     SourcePassthrough,
+
+    /// Files of an output mount (passthrough to its real directory)
+    ///
+    /// These are always accessible regardless of system state, and writable.
+    /// Example: buck-out/v2/log
+    OutputPassthrough,
 
     /// Dependency cell content
     ///
@@ -118,6 +119,7 @@ impl FileClass {
         matches!(
             self,
             FileClass::SourcePassthrough
+                | FileClass::OutputPassthrough
                 | FileClass::VirtualGenerated
                 | FileClass::VirtualDirectory
         )
@@ -214,16 +216,13 @@ pub enum OperationType {
     /// Open directory (FUSE opendir)
     Opendir,
 
-    /// Write file content (FUSE write) - future
-    #[allow(dead_code)]
+    /// Write file content or change attributes (FUSE write, setattr)
     Write,
 
-    /// Create new file (FUSE create) - future
-    #[allow(dead_code)]
+    /// Create an entry (FUSE create, mkdir, symlink, and rename's target)
     Create,
 
-    /// Remove file (FUSE unlink) - future
-    #[allow(dead_code)]
+    /// Remove an entry (FUSE unlink, rmdir, and rename's source)
     Unlink,
 }
 
@@ -538,6 +537,7 @@ mod tests {
     #[test]
     fn test_file_class_always_accessible() {
         assert!(FileClass::SourcePassthrough.is_always_accessible());
+        assert!(FileClass::OutputPassthrough.is_always_accessible());
         assert!(FileClass::VirtualGenerated.is_always_accessible());
         assert!(FileClass::VirtualDirectory.is_always_accessible());
 

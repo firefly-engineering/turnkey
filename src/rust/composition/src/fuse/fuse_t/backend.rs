@@ -147,7 +147,8 @@ impl CompositionBackend for FuseTBackend {
 
         let handle = thread::spawn(move || {
             // Create the filesystem core
-            let core = FsCore::new(config, repo_root, state_machine);
+            // Cells are symlinks here, so that reads of the Nix store bypass FUSE
+            let core = FsCore::new(config, repo_root, state_machine).with_cell_symlinks();
             let core_ptr = &core as *const FsCore as *mut c_void;
 
             // Set the global pointer so callbacks can access FsCore.
