@@ -43,6 +43,7 @@ family, under `inputs.turnkey.modules.turnkeyFixups`:
 | `thiserror` | thiserror |
 | `ring` | ring 0.17 |
 | `rustix` | rustix |
+| `rustversion` | rustversion |
 | `nix` | nix |
 | `fuser` | fuser |
 | `tree-sitter` | tree-sitter and its rust, python, solidity, starlark and typescript grammars |

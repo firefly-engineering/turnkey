@@ -44,7 +44,6 @@
         "quote"
         "rayon-core"
         "rustls"
-        "rustversion"
         "starlark_map"
         "syn"
         "tree-sitter-language"

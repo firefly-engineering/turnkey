@@ -11,6 +11,7 @@ let
     ref-cast = ./rust/ref-cast.nix;
     ring = ./rust/ring.nix;
     rustix = ./rust/rustix.nix;
+    rustversion = ./rust/rustversion.nix;
     serde = ./rust/serde.nix;
     thiserror = ./rust/thiserror.nix;
     tree-sitter = ./rust/tree-sitter.nix;
