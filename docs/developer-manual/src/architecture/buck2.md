@@ -121,7 +121,7 @@ Located at `nix/buck2/mappings.nix`:
 |-------|-------------|
 | `skip` | Skip this toolchain even if declared |
 | `targets` | List of Buck2 targets to generate |
-| `implicitDependencies` | Toolchains that must be enabled when this one is |
+| `implicitDependencies` | Toolchains this one brings into the cell ([unless others already define their targets](../modules/buck2-cells.md#one-definition-per-target)) |
 | `runtimeDependencies` | Packages needed at runtime |
 | `dynamicAttrs` | Function to compute attributes from registry |
 
