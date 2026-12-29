@@ -455,6 +455,12 @@ fn get_macfuse_version() -> Option<String> {
     }
 }
 
+/// check_fuse_macos is built everywhere, though only macOS reaches it.
+#[cfg(not(target_os = "macos"))]
+fn get_macfuse_version() -> Option<String> {
+    None
+}
+
 /// Get fusermount version on Linux
 fn get_fusermount_version() -> Option<String> {
     // Try fusermount3 first
