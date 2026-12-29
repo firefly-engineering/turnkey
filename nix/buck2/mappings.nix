@@ -127,11 +127,27 @@ in
         visibility = [ "PUBLIC" ];
         # Dynamic attrs resolved at build time from registry
         # Uses absolute paths so Buck2 can find compilers without PATH
-        dynamicAttrs = registry: {
-          compiler = "${tool registry "clang"}/bin/clang";
-          cxx_compiler = "${tool registry "clang"}/bin/clang++";
-          linker = "${tool registry "clang"}/bin/clang++";
-        };
+        dynamicAttrs =
+          registry:
+          let
+            clang = tool registry "clang";
+            # A clang wrapped to use libc++ (nixpkgs' clangUseLLVM) links
+            # every clang++ output against it, Go's cgo links included, and
+            # finds the library only inside a nixpkgs build. On macOS it is
+            # the SDK's.
+            libcxx = clang.libcxx or null;
+          in
+          {
+            compiler = "${clang}/bin/clang";
+            cxx_compiler = "${clang}/bin/clang++";
+            linker = "${clang}/bin/clang++";
+          }
+          // lib.optionalAttrs (libcxx != null && libcxx.stdenv.hostPlatform.isLinux) {
+            link_flags = [
+              "-L${libcxx}/lib"
+              "-Wl,-rpath,${libcxx}/lib"
+            ];
+          };
       }
     ];
     implicitDependencies = [ ];
