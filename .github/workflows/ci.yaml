@@ -47,6 +47,9 @@ jobs:
       - name: Build turnkey-prelude
         run: nix build .#turnkey-prelude --no-link
 
+      - name: Check the cgo step leaves no scratch objects
+        run: nix build .#checks.x86_64-linux.go-cgo-scratch --no-link
+
   build-tools:
     name: Build Tools
     runs-on: ubuntu-latest

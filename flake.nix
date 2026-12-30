@@ -288,6 +288,34 @@
             ) "pinned buck2 release: the default shell's prelude is not packages.turnkey-prelude";
             pkgs.runCommand "pinned-buck2-release-check" { } "touch $out";
 
+          # The prelude's cgo step leaves no _cgo_<N>.o scratch objects in its
+          # output directory (nix/patches/prelude/0013-*). cgo numbers them in
+          # scheduling order, so they make cgo binaries irreproducible. Runs
+          # the prelude's go_wrapper around a stand-in cgo, which leaves the
+          # files Go 1.27's does whatever Go nixpkgs has.
+          checks.go-cgo-scratch =
+            pkgs.runCommand "go-cgo-scratch-check" { nativeBuildInputs = [ pkgs.go ]; }
+              ''
+                export HOME=$TMPDIR GOCACHE=$TMPDIR/go-cache CGO_ENABLED=0
+                tools=${config.packages.turnkey-prelude}/go/tools
+                go build -o go_wrapper $tools/go_wrapper.go $tools/buildid.go
+
+                cat > cgo <<'EOF'
+                #!${pkgs.runtimeShell}
+                objdir=''${1#-objdir=}
+                mkdir $objdir
+                cd $objdir
+                touch _cgo_1.o _cgo_27.o _cgo_export.c _cgo_gotypes.go _cgo_main.c
+                EOF
+                chmod +x cgo
+                ./go_wrapper --go ./cgo -- -objdir=out
+
+                printf '%s\n' _cgo_export.c _cgo_gotypes.go _cgo_main.c > want
+                LC_ALL=C ls out > got
+                diff -u want got
+                touch $out
+              '';
+
           # buck2 comes only from the pinned release
           # (docs/adr/0002-turnkey-owns-the-buck2-version.md): declaring it is
           # an error, the toolchain profile gets the pinned one, and no Nix
