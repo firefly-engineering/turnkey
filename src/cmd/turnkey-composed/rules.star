@@ -15,6 +15,7 @@ rust_binary(
         "rustdeps//vendor/anyhow:anyhow",
         "rustdeps//vendor/clap:clap",
         "rustdeps//vendor/ctrlc:ctrlc",
+        "rustdeps//vendor/dirs:dirs",
         "rustdeps//vendor/env_logger:env_logger",
         "rustdeps//vendor/libc:libc",
         "rustdeps//vendor/log:log",

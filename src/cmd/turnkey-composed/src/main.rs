@@ -376,7 +376,7 @@ fn run_serve(config_path: &Path) -> Result<()> {
 
         // Create and mount backend
         let backend_type = resolve_backend(backend_type);
-        let mut backend = create_backend(backend_type, composition_config)
+        let mut backend = new_backend(backend_type, composition_config)
             .with_context(|| format!("Failed to create backend for {:?}", entry.repo))?;
 
         backend
@@ -557,7 +557,7 @@ fn run_serve(config_path: &Path) -> Result<()> {
                                             &entry.repo,
                                         ) {
                                             Ok(comp_config) => {
-                                                match create_backend(backend_type, comp_config) {
+                                                match new_backend(backend_type, comp_config) {
                                                     Ok(mut backend) => {
                                                         if let Err(e) = backend.mount() {
                                                             error!(
@@ -631,6 +631,17 @@ fn run_serve(config_path: &Path) -> Result<()> {
 /// among it (`~/.buck`); None without a home directory
 fn buck_home() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join(".buck"))
+}
+
+/// The backend for config, with this user's cache directory
+fn new_backend(
+    backend_type: BackendType,
+    mut config: CompositionConfig,
+) -> Result<Box<dyn composition::CompositionBackend>> {
+    // What is kept for a mount point is found again by its absolute path
+    config.mount_point = std::path::absolute(&config.mount_point)?;
+    let cache_dir = dirs::cache_dir();
+    Ok(create_backend(backend_type, config, cache_dir.as_deref())?)
 }
 
 /// The backend create_backend makes for requested, Auto resolved
@@ -755,7 +766,7 @@ fn run_daemon(
     // Create backend using automatic selection
     let backend_type = resolve_backend(backend_type);
     let mut backend =
-        create_backend(backend_type, config).context("Failed to create composition backend")?;
+        new_backend(backend_type, config).context("Failed to create composition backend")?;
 
     info!("Mounting composition view at {:?}", mount_point);
     backend

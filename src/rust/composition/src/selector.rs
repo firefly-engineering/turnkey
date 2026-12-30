@@ -20,13 +20,14 @@
 //! let config = CompositionConfig::new("/firefly/turnkey", "/home/user/repo");
 //!
 //! // Auto-select best backend
-//! let backend = create_backend(BackendType::Auto, config)?;
+//! let backend = create_backend(BackendType::Auto, config, None)?;
 //!
 //! // Or explicitly request symlinks
-//! let backend = create_backend(BackendType::Symlink, config)?;
+//! let backend = create_backend(BackendType::Symlink, config, None)?;
 //! ```
 
 use std::fmt;
+use std::path::Path;
 
 use log::info;
 
@@ -190,17 +191,18 @@ pub fn select_backend(requested: BackendType) -> BackendSelection {
 ///
 /// ```ignore
 /// let config = CompositionConfig::new("/mount", "/repo");
-/// let backend = create_backend(BackendType::Auto, config)?;
+/// let backend = create_backend(BackendType::Auto, config, None)?;
 /// ```
 pub fn create_backend(
     backend_type: BackendType,
     config: CompositionConfig,
+    cache_dir: Option<&Path>,
 ) -> Result<Box<dyn CompositionBackend>> {
     let selection = select_backend(backend_type);
     info!("Backend selection: {}", selection.reason);
 
     match selection.backend_type {
-        BackendType::Fuse => create_fuse_backend(config),
+        BackendType::Fuse => create_fuse_backend(config, cache_dir),
         BackendType::Symlink | BackendType::Auto => {
             // Auto should never reach here after select_backend, but handle it
             Ok(Box::new(SymlinkBackend::new(config)))
@@ -210,11 +212,23 @@ pub fn create_backend(
 
 /// Create a FUSE backend (or error if not available)
 #[cfg(any(feature = "fuse", feature = "fuse-t"))]
-fn create_fuse_backend(config: CompositionConfig) -> Result<Box<dyn CompositionBackend>> {
+fn create_fuse_backend(
+    config: CompositionConfig,
+    cache_dir: Option<&Path>,
+) -> Result<Box<dyn CompositionBackend>> {
     let availability = check_fuse_availability();
 
     match availability {
-        FuseAvailability::Available { .. } => Ok(Box::new(FuseBackend::new(config))),
+        FuseAvailability::Available { .. } => {
+            let config = match cache_dir {
+                Some(cache_dir) => config.with_default_buck_out(cache_dir),
+                None => {
+                    log::warn!("No cache directory: the view has no default buck-out");
+                    config
+                }
+            };
+            Ok(Box::new(FuseBackend::new(config)))
+        }
         FuseAvailability::NotInstalled {
             install_instructions,
         } => Err(Error::FuseUnavailable(format!(
@@ -228,7 +242,10 @@ fn create_fuse_backend(config: CompositionConfig) -> Result<Box<dyn CompositionB
 }
 
 #[cfg(not(any(feature = "fuse", feature = "fuse-t")))]
-fn create_fuse_backend(_config: CompositionConfig) -> Result<Box<dyn CompositionBackend>> {
+fn create_fuse_backend(
+    _config: CompositionConfig,
+    _cache_dir: Option<&Path>,
+) -> Result<Box<dyn CompositionBackend>> {
     Err(Error::FuseUnavailable(
         "FUSE support not compiled in. Rebuild with --features fuse".to_string(),
     ))
