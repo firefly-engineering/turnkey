@@ -14,13 +14,12 @@ contract"). `[buck2_re_client]` alone turns nothing on, since the test result
 cache writes it too (test_caching.bzl).
 """
 
-def _executor_config(build_service: bool, has_executor: bool) -> CommandExecutorConfig:
+def _executor_config(
+        build_service: bool,
+        has_executor: bool,
+        properties: dict[str, str]) -> CommandExecutorConfig:
     # Every field but the three that enable something is the same with the
-    # switch on and off. In particular, remote_execution_properties enters
-    # action keys, so it must never depend on the switch. buck2 itself drops
-    # the properties when neither remote execution nor the remote cache is
-    # enabled: once they aren't empty, the digests it reports with the switch
-    # off lack them.
+    # switch on and off
     return CommandExecutorConfig(
         local_enabled = True,
         remote_enabled = build_service and has_executor,
@@ -28,7 +27,12 @@ def _executor_config(build_service: bool, has_executor: bool) -> CommandExecutor
         # Which results others may read is the service's business, not a
         # client's setting (docs/adr/0016-clients-never-write-results-that-anyone-else-reads.md)
         allow_cache_uploads = build_service,
-        remote_execution_properties = {},
+        # Part of the key of every action run on this platform, so they must
+        # never depend on the switch. buck2 drops them when neither remote
+        # execution nor the remote cache is enabled: the digests it reports
+        # with the switch off lack them, but no result is stored or looked up
+        # by those.
+        remote_execution_properties = properties,
         # buck2's own default, which it requires spelled out for remote
         # execution
         remote_execution_use_case = "buck2-default",
@@ -54,7 +58,17 @@ def _execution_platform_impl(ctx: AnalysisContext) -> list[Provider]:
     platform = ExecutionPlatformInfo(
         label = base.label,
         configuration = base.configuration,
-        executor_config = _executor_config(ctx.attrs.build_service, ctx.attrs.has_executor),
+        executor_config = _executor_config(
+            ctx.attrs.build_service,
+            ctx.attrs.has_executor,
+            # These two and no others: anything else here would re-key every
+            # action when it changes
+            # (docs/adr/0014-the-build-environment-stays-out-of-action-keys.md)
+            {
+                "turnkey-arch": ctx.attrs.nix_arch,
+                "turnkey-os": ctx.attrs.nix_os,
+            },
+        ),
     )
 
     return [
@@ -75,6 +89,8 @@ execution_platform = rule(
         ),
         "build_service": attrs.bool(doc = "Whether to use the build service"),
         "has_executor": attrs.bool(doc = "Whether the build service has an executor for this platform"),
+        "nix_arch": attrs.string(doc = "The host's CPU, as Nix names it"),
+        "nix_os": attrs.string(doc = "The host's kernel, as Nix names it"),
     },
     doc = "An execution platform that uses the build service when it is on.",
 )

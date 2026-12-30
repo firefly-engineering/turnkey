@@ -10,7 +10,7 @@ field, and compares by identity, so its kind is found by comparing its whole
 repr with that of a config built here.
 """
 
-def _kinds() -> dict[str, str]:
+def _kinds(properties: dict[str, str]) -> dict[str, str]:
     return {
         # Remote and local, remote first: local runs only what remote
         # execution failed to run, never racing it and never retrying a
@@ -20,7 +20,7 @@ def _kinds() -> dict[str, str]:
             remote_enabled = True,
             remote_cache_enabled = True,
             allow_cache_uploads = True,
-            remote_execution_properties = {},
+            remote_execution_properties = properties,
             remote_execution_use_case = "buck2-default",
             use_limited_hybrid = True,
             allow_limited_hybrid_fallbacks = True,
@@ -32,7 +32,7 @@ def _kinds() -> dict[str, str]:
             remote_enabled = False,
             remote_cache_enabled = True,
             allow_cache_uploads = True,
-            remote_execution_properties = {},
+            remote_execution_properties = properties,
         )),
     }
 
@@ -45,7 +45,11 @@ def _impl(ctx):
     upstream_registration = upstream[ExecutionPlatformRegistrationInfo]
 
     executor = repr(info.executor_config)
-    kinds = _kinds() | {"upstream": repr(upstream_info.executor_config)}
+    properties = {
+        "turnkey-arch": ctx.cli_args.arch,
+        "turnkey-os": ctx.cli_args.os,
+    }
+    kinds = _kinds(properties) | {"upstream": repr(upstream_info.executor_config)}
     matching = [kind for kind, expected in kinds.items() if executor == expected]
 
     ctx.output.print_json({
@@ -61,6 +65,9 @@ def _impl(ctx):
 main = bxl_main(
     impl = _impl,
     cli_args = {
+        # The platform properties expected of an executor that has any
+        "arch": cli_args.string(),
+        "os": cli_args.string(),
         "platform": cli_args.configured_target_label(),
         "upstream": cli_args.configured_target_label(),
     },

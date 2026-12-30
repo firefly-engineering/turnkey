@@ -518,6 +518,32 @@
                 ];
               };
 
+              # What a prelude built for `system` tells turnkey's execution
+              # platform about its host
+              nixHost =
+                system:
+                (import ./nix/buck2/prelude.nix {
+                  pkgs = pkgs // {
+                    stdenv = pkgs.stdenv // {
+                      hostPlatform = lib.systems.elaborate system;
+                    };
+                  };
+                  inherit lib;
+                  upstreamPrelude = "/nix/store/stand-in-prelude";
+                }).nixHost;
+              # A Nix system is <cpu>-<kernel>
+              namesBothHalves =
+                system:
+                let
+                  halves = lib.splitString "-" system;
+                in
+                lib.hasInfix ''
+                  NIX_HOST = struct(
+                      arch = "${lib.elemAt halves 0}",
+                      os = "${lib.elemAt halves 1}",
+                  )
+                '' (nixHost system);
+
               # The Solidity rules' inputs (prelude solidity.bzl's macros read
               # [solidity]), with and without a soldeps cell
               solidityBuckconfig =
@@ -627,6 +653,8 @@
               lib.hasInfix "execution_platforms = prelude//platforms:default\n" customPrelude
               && !(lib.hasInfix "default_allow_cache_upload" customPrelude)
             ) "buckconfig: a custom prelude doesn't get upstream's execution platform";
+            assert lib.assertMsg (lib.all namesBothHalves buck2Options.platforms)
+              "prelude: the execution platform doesn't get the CPU and kernel names of the prelude's own system";
             assert lib.assertMsg (
               !(lib.hasInfix "build_service" (uncached + cached))
             ) "buckconfig: the build service's switch is set without a build service";

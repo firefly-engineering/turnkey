@@ -353,12 +353,23 @@ another executor config, chosen by one buckconfig value,
   `force_full_hybrid_if_capable`: upstream's native Python binary link does.
 - **The switch is explicit.** `[buck2_re_client]` says where a service is, not
   that builds use it: the test result cache writes that section too.
-- **The keys don't change.** The platform keeps upstream's label and
+- **The output paths don't change.** The platform keeps upstream's label and
   configuration, because buck2 puts their hash in the output paths of every
-  tool built to run in an action. `remote_execution_properties`, which also
-  enter action keys, are set in one place whatever the switch says. They are
-  empty today. buck2 ignores them with the switch off, so once they aren't,
-  the action digests it reports then will lack them.
+  tool built to run in an action.
+- **Two platform properties.** `remote_execution_properties` are `turnkey-os`
+  and `turnkey-arch`, the host's kernel and CPU as Nix names them (`linux`,
+  `aarch64`), and nothing else
+  ([ADR 0014](https://github.com/firefly-engineering/turnkey/blob/main/docs/adr/0014-the-build-environment-stays-out-of-action-keys.md)).
+  With the switch on, they are part of every build action's key, so an action
+  that names no store path still gets a key of its own on each OS and CPU.
+  (Cached tests run on an executor of their own, without the properties; their
+  pinned `PATH` holds store paths, which differ per system.) The values come from
+  `turnkey/platforms/nix_host.bzl`, which `nix/buck2/prelude.nix` generates
+  from `stdenv.hostPlatform`; without that file nothing builds.
+- **With the switch off, buck2 drops the properties**, so the action digests it
+  reports lack them and differ from those with the switch on. That loses no
+  result: buck2 stores none under those digests, and while its daemon runs it
+  finds what it already built by command line and inputs.
 - **Uploads need two settings.** The platform allows them, and
   `buck2.default_allow_cache_upload`, which the generated `.buckconfig` sets
   with turnkey's prelude, makes them the default for actions that don't say.
