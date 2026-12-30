@@ -60,7 +60,7 @@ while IFS= read -r candidate; do
         fi
         ARTIFACT="$candidate"
     fi
-done < <(find "$ARTIFACTS_DIR" -name "$CONTRACT_NAME.json" -not -path "*/build-info/*")
+done < <(find "$ARTIFACTS_DIR" -name "$CONTRACT_NAME.json")
 
 if [[ -z "$ARTIFACT" ]]; then
     echo "error: no contract $CONTRACT_NAME in the library's sources: $*" >&2

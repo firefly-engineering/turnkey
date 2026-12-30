@@ -102,7 +102,10 @@ solidity_library(
 ```
 
 Its output is forge's artifacts directory (`out/`): one
-`<File>.sol/<Contract>.json` per contract compiled, imports included.
+`<File>.sol/<Contract>.json` per contract compiled, imports included. forge's
+`build-info/` is left out, even with `build_info = true` in `foundry.toml`: its
+file names depend on the directory forge ran in, so keeping it would make two
+builds of the same sources differ.
 
 ### solidity_contract
 
