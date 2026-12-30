@@ -767,11 +767,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1773845232,
-        "narHash": "sha256-wWncrIvRfWOSX04wfO0jLuyFx1rpw+Oq+BdKtZQnBcs=",
+        "lastModified": 1798621159,
+        "narHash": "sha256-BCdO3xM9Ll6XSKcGNDTbImdk0Pl3JSVfWmk7L1W/m/o=",
         "owner": "firefly-engineering",
         "repo": "teller",
-        "rev": "417b9fc87e9c4a00f08abb5cd82b86e2dd164727",
+        "rev": "397dd20bbf7f6c2505da6ea457e479f93a30df3d",
         "type": "github"
       },
       "original": {
