@@ -39,6 +39,10 @@ load(":providers.bzl", "SolidityLibraryInfo", "SolidityToolchainInfo")
 # linked), then runs forge there with the remaining arguments. Artifact paths
 # are relative to the working directory in an action and absolute under
 # `buck2 run`. Without an out dir, forge's artifacts are thrown away.
+#
+# The out dir does not keep forge's build-info: forge names those files after
+# the project's absolute path, a fresh $WORK_DIR in every action, so they would
+# make the output, and the digest of every action reading it, differ per build.
 _FORGE_SCRIPT = """#!/usr/bin/env bash
 set -euo pipefail
 
@@ -92,6 +96,7 @@ cd "$WORK_DIR"
     --cache-path "$WORK_DIR/.cache" \\
     --use "$SOLC" \\
     --offline
+rm -rf "$OUT_DIR/build-info"
 """
 
 def forge_config_attrs() -> dict:
