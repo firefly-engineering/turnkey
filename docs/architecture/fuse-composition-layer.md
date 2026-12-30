@@ -234,6 +234,7 @@ for full details.
 
 **File Classes:**
 - `SourcePassthrough` - Repository source files (always accessible)
+- `OutputPassthrough` - Files of an output mount (always accessible)
 - `CellContent` - Dependency cell content (subject to policy)
 - `VirtualGenerated` - Generated files like `.buckconfig`
 - `VirtualDirectory` - Virtual directory structure
@@ -340,11 +341,11 @@ Example: A patch to `vendor/serde@1.0.219/src/lib.rs` would be named:
 
 ### 4. Platform Backends
 
-Both platforms share a platform-agnostic `FsCore` module that has **zero dependency on the `fuser` crate**. Each backend converts between its own FUSE API types and `FsCore`'s neutral types (`u64` inodes, `FsAttr`, `ResolvedPath`).
+Both platforms share a platform-agnostic `FsCore` module, which owns everything that is not FUSE protocol and has **zero dependency on the `fuser` crate**. Each backend only converts between its own FUSE API types and `FsCore`'s neutral types ([ADR 0019](../adr/0019-one-fuser-filesystem-over-fscore.md)).
 
 **Linux (fuser crate):**
-- Native FUSE via `/dev/fuse` using the pure-Rust `fuser` crate (v0.17)
-- Low-level inode-based API: `CompositionFs` implements `fuser::Filesystem`
+- Native FUSE via `/dev/fuse` using the pure-Rust `fuser` crate (v0.23)
+- Low-level inode-based API: `CompositionFs` implements `fuser::Filesystem` over the inode table in `inodes.rs`
 - Uses `fusermount3` or `fusermount` for unmount
 - No external C dependencies
 - Best performance
@@ -352,14 +353,14 @@ Both platforms share a platform-agnostic `FsCore` module that has **zero depende
 
 **macOS (FUSE-T with direct libfuse3 FFI):**
 - Direct hand-written FFI bindings to libfuse3 (`fuse_t/bindings.rs`)
-- High-level path-based API: callbacks in `fuse_t/operations.rs` use `FsCore::resolve_path()`
+- High-level path-based API: callbacks in `fuse_t/operations.rs` call `FsCore`'s operations
 - NFS-based under the hood (FUSE-T translates to NFS), no kernel extension required
 - Works on Apple Silicon (M1/M2/M3/M4)
 - Uses standard `umount` for unmount
 - Installation: `brew install macos-fuse-t/homebrew-cask/fuse-t`
 - Feature flag: `fuse-t` (only `dep:libc`, links against `libfuse3.dylib`)
 
-**Why not use `fuser` on macOS?** The `fuser` crate reads the FUSE file descriptor directly via its own event loop. FUSE-T replaces `/dev/fuse` with a Unix socket connected to an NFS server (`go-nfsv4`). The socket speaks FUSE-T's internal protocol, not the kernel FUSE protocol that `fuser` expects. Using libfuse3's own `fuse_loop()` handles this correctly.
+**Why not use `fuser` on macOS?** It is the next step ([#279](https://github.com/firefly-engineering/turnkey/issues/279)): `fuser` now mounts through macFUSE's FSKit backend. It doesn't support FUSE-T, which the FFI was first written for. The `fuser` crate reads the FUSE file descriptor directly via its own event loop. FUSE-T replaces `/dev/fuse` with a Unix socket connected to an NFS server (`go-nfsv4`). The socket speaks FUSE-T's internal protocol, not the kernel FUSE protocol that `fuser` expects. Using libfuse3's own `fuse_loop()` handles this correctly.
 
 **FUSE-T implementation notes:**
 - `fuse_get_context()->private_data` does not reliably pass user data through. A global `AtomicPtr<FsCore>` is used instead.

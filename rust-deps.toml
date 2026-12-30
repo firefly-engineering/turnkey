@@ -66,7 +66,7 @@ dependencies = [
     { package = "cfg-if@1.0.4" },
     { package = "getrandom@0.3.4" },
     { package = "once_cell@1.21.4" },
-    { package = "zerocopy@0.8.37" },
+    { package = "zerocopy@0.8.66" },
 ]
 
 [deps."aho-corasick@1.1.4"]
@@ -456,7 +456,7 @@ features = [
     { name = "default" },
 ]
 dependencies = [
-    { package = "smallvec@1.15.1" },
+    { package = "smallvec@1.16.7" },
 ]
 
 [deps."cfg-if@1.0.4"]
@@ -464,10 +464,10 @@ name = "cfg-if"
 version = "1.0.4"
 hash = "sha256-JOncw/XcmX/jgZbQr0KNQKBa2Kw8dZDnIvBokD95Zm8="
 
-[deps."cfg_aliases@0.2.1"]
+[deps."cfg_aliases@0.2.2"]
 name = "cfg_aliases"
-version = "0.2.1"
-hash = "sha256-7LIhJI5jQ2tO+iHjuqZTQWP6llvCqaAVNJEREjwHnNQ="
+version = "0.2.2"
+hash = "sha256-Z2pbzQIAY4nu7SNTVdh5p8EfsslzwmMW4NuPX7o1ieY="
 
 [deps."chrono@0.4.43"]
 name = "chrono"
@@ -604,7 +604,7 @@ features = [
 ]
 dependencies = [
     { package = "core-foundation-sys@0.8.7" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."cpufeatures@0.2.17"]
@@ -612,7 +612,7 @@ name = "cpufeatures"
 version = "0.2.17"
 hash = "sha256-2Eo+k6U0qJKIjibDcOjbd85grIOF4tgGZzZ4PB6XuDs="
 dependencies = [
-    { package = "libc@0.2.180", platforms = ["linux-arm64", "macos-arm64"] },
+    { package = "libc@0.2.192", platforms = ["linux-arm64", "macos-arm64"] },
 ]
 
 [deps."cpufeatures@0.3.1"]
@@ -725,7 +725,7 @@ version = "3.5.2"
 hash = "sha256-YtVb+XBxc9CMRg1ANGlQWM/dWkZVr6nNZKQ1Q0ICilU="
 dependencies = [
     { package = "dispatch2@0.3.0", platforms = ["macos-arm64", "macos-x86_64"] },
-    { package = "nix@0.31.1" },
+    { package = "nix@0.31.4" },
 ]
 
 [deps."ctutils@0.4.2"]
@@ -871,7 +871,7 @@ name = "dirs-sys"
 version = "0.4.1"
 hash = "sha256-C2yjgByWivh50Mod4HfQnVwISEQgskZMnyZTbtUwDUg="
 dependencies = [
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "option-ext@0.2.0" },
 ]
 
@@ -898,7 +898,7 @@ features = [
 dependencies = [
     { package = "bitflags@2.13.2" },
     { package = "block2@0.6.2" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "objc2@0.6.3" },
 ]
 
@@ -978,7 +978,7 @@ features = [
     { name = "regex" },
 ]
 dependencies = [
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
     { package = "regex@1.12.4" },
 ]
 
@@ -998,7 +998,7 @@ dependencies = [
     { package = "anstyle@1.0.13" },
     { package = "env_filter@0.1.4" },
     { package = "jiff@0.2.18" },
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
 ]
 
 [deps."equivalent@1.0.2"]
@@ -1028,7 +1028,7 @@ features = [
     { name = "std" },
 ]
 dependencies = [
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."fancy-regex@0.16.2"]
@@ -1063,7 +1063,7 @@ version = "0.2.29"
 hash = "sha256-fK3B693Odl1mvgVp+p4T6BcOpcI8/yLAojAIOezdLPc="
 dependencies = [
     { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."find-msvc-tools@0.1.9"]
@@ -1139,29 +1139,24 @@ name = "fsevent-sys"
 version = "4.1.0"
 hash = "sha256-PfLMG85SQoXBtucyODxK3LazK9hTC4GDf8SQy9fF3ZQ="
 dependencies = [
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
-[deps."fuser@0.17.0"]
+[deps."fuser@0.23.0"]
 name = "fuser"
-version = "0.17.0"
-hash = "sha256-guEdsUZUbNogjzuFPxZLmtj13vLULirdkA0gcEocLL4="
+version = "0.23.0"
+hash = "sha256-V8wiH6tQNE8XR5SU51c9BW0pOYxWioadR0UtzX8XfN0="
 features = [
     { name = "default" },
-    { name = "libfuse" },
 ]
 dependencies = [
     { package = "bitflags@2.13.2" },
-    { package = "libc@0.2.180" },
-    { package = "log@0.4.29" },
-    { package = "memchr@2.8.3" },
-    { package = "nix@0.30.1" },
-    { package = "num_enum@0.7.6" },
-    { package = "page_size@0.6.0" },
+    { package = "libc@0.2.192" },
+    { package = "log@0.4.35" },
+    { package = "nix@0.32.0" },
     { package = "parking_lot@0.12.5" },
-    { package = "ref-cast@1.0.25" },
-    { package = "smallvec@1.15.1" },
-    { package = "zerocopy@0.8.37" },
+    { package = "smallvec@1.16.7" },
+    { package = "zerocopy@0.8.66" },
 ]
 
 [deps."futures-channel@0.3.34"]
@@ -1262,7 +1257,7 @@ version = "0.2.17"
 hash = "sha256-p3too/Ip6ukNdfA3vM0rOCfb2bST2BbvIZTSR4kBzU8="
 dependencies = [
     { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."getrandom@0.3.4"]
@@ -1271,7 +1266,7 @@ version = "0.3.4"
 hash = "sha256-cFgw4woE4NyheMo3kiTnmP5N2N598UbcEgknPPFIOHY="
 dependencies = [
     { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."getrandom@0.4.3"]
@@ -1283,7 +1278,7 @@ features = [
 ]
 dependencies = [
     { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "rand_core@0.10.1" },
 ]
 
@@ -1476,7 +1471,7 @@ dependencies = [
     { package = "http@1.5.0" },
     { package = "httparse@1.10.1" },
     { package = "hyper@1.11.1" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "pin-project-lite@0.2.17" },
     { package = "socket2@0.6.5" },
     { package = "tokio@1.50.0" },
@@ -1507,7 +1502,7 @@ dependencies = [
     { package = "httpdate@1.0.3" },
     { package = "itoa@1.0.17" },
     { package = "pin-project-lite@0.2.17" },
-    { package = "smallvec@1.15.1" },
+    { package = "smallvec@1.16.7" },
     { package = "tokio@1.50.0" },
     { package = "want@0.3.1" },
 ]
@@ -1566,7 +1561,7 @@ dependencies = [
     { package = "icu_collections@2.1.1" },
     { package = "icu_normalizer_data@2.1.1" },
     { package = "icu_provider@2.1.1" },
-    { package = "smallvec@1.15.1" },
+    { package = "smallvec@1.16.7" },
     { package = "zerovec@0.11.5" },
 ]
 
@@ -1624,7 +1619,7 @@ features = [
 ]
 dependencies = [
     { package = "idna_adapter@1.2.1" },
-    { package = "smallvec@1.15.1" },
+    { package = "smallvec@1.16.7" },
     { package = "utf8_iter@1.0.4" },
 ]
 
@@ -1660,7 +1655,7 @@ name = "inotify-sys"
 version = "0.1.5"
 hash = "sha256-ewRTqCyq72elLOVnYXrsgXHMUJs2vWVBkiDC3s8pPvo="
 dependencies = [
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."inotify@0.11.0"]
@@ -1670,7 +1665,7 @@ hash = "sha256-a7TGGhM/Xq11+z0LbencbbUCJzPjiGjm4pFlAVx15+Q="
 dependencies = [
     { package = "bitflags@2.13.2" },
     { package = "inotify-sys@0.1.5" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."inventory@0.3.24"]
@@ -1738,10 +1733,10 @@ name = "lazy_static"
 version = "1.5.0"
 hash = "sha256-rrDk3t4baHeO3OgBRhS/7cGBtLJvRDg3AXMfSbMUFWs="
 
-[deps."libc@0.2.180"]
+[deps."libc@0.2.192"]
 name = "libc"
-version = "0.2.180"
-hash = "sha256-ytVMYvY3PNF/XFyV9llyXy6/Ro77NROMs5XQ3tqPkFk="
+version = "0.2.192"
+hash = "sha256-CWSi7jR/LyRF/Kj6PV6eOUZhQK9WgtZaXiS09eOs+Y0="
 features = [
     { name = "default" },
     { name = "extra_traits" },
@@ -1809,11 +1804,12 @@ dependencies = [
     { package = "parking_lot@0.12.5" },
 ]
 
-[deps."log@0.4.29"]
+[deps."log@0.4.35"]
 name = "log"
-version = "0.4.29"
-hash = "sha256-YMp2un3Gy++ePbjMSCy0Or79C5iipZUPiXWuqGsMYdE="
+version = "0.4.35"
+hash = "sha256-pbbvU9h15TfOM5hIeqI3L4yMkaE54KRlz+ViExREY3I="
 features = [
+    { name = "alloc" },
     { name = "std" },
 ]
 
@@ -1984,8 +1980,8 @@ features = [
     { name = "os-poll" },
 ]
 dependencies = [
-    { package = "libc@0.2.180" },
-    { package = "log@0.4.29", platforms = ["linux-arm64", "linux-x86_64"] },
+    { package = "libc@0.2.192" },
+    { package = "log@0.4.35", platforms = ["linux-arm64", "linux-x86_64"] },
 ]
 
 [deps."multimap@0.10.1"]
@@ -1993,10 +1989,24 @@ name = "multimap"
 version = "0.10.1"
 hash = "sha256-3fh0GPrcusRbKDK6Y8KMqyg4jTo1XVrSDJQczXCUCZs="
 
-[deps."nix@0.30.1"]
+[deps."nix@0.31.4"]
 name = "nix"
-version = "0.30.1"
-hash = "sha256-SXf1KbSQfB7niGvZhjGumU0HuzhkPNwPEmTeUlYcFDQ="
+version = "0.31.4"
+hash = "sha256-IWZrZ3kAbDgLEcEZ2IN5AIXzXIqhU+1xkhN0PoX4ESo="
+features = [
+    { name = "process" },
+    { name = "signal" },
+]
+dependencies = [
+    { package = "bitflags@2.13.2" },
+    { package = "cfg-if@1.0.4" },
+    { package = "libc@0.2.192" },
+]
+
+[deps."nix@0.32.0"]
+name = "nix"
+version = "0.32.0"
+hash = "sha256-eJeylixwOQ+gHdPUB7xEuigi21jsxxHgIJ6ITj8pW4k="
 features = [
     { name = "default" },
     { name = "feature" },
@@ -2006,6 +2016,8 @@ features = [
     { name = "mount" },
     { name = "poll" },
     { name = "process" },
+    { name = "resource" },
+    { name = "signal" },
     { name = "socket" },
     { name = "uio" },
     { name = "user" },
@@ -2013,22 +2025,8 @@ features = [
 dependencies = [
     { package = "bitflags@2.13.2" },
     { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "memoffset@0.9.1" },
-]
-
-[deps."nix@0.31.1"]
-name = "nix"
-version = "0.31.1"
-hash = "sha256-ST6yoygidVZGkofpLBoZ45jb1SGQBr7oWMhqBAMYfas="
-features = [
-    { name = "process" },
-    { name = "signal" },
-]
-dependencies = [
-    { package = "bitflags@2.13.2" },
-    { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
 ]
 
 [deps."nohash-hasher@0.2.0"]
@@ -2049,7 +2047,7 @@ features = [
     { name = "macos_fsevent" },
 ]
 dependencies = [
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
     { package = "notify-types@2.1.0" },
     { package = "notify@8.2.0" },
     { package = "tempfile@3.24.0" },
@@ -2076,8 +2074,8 @@ dependencies = [
     { package = "bitflags@2.13.2", platforms = ["macos-arm64", "macos-x86_64"] },
     { package = "fsevent-sys@4.1.0", platforms = ["macos-arm64", "macos-x86_64"] },
     { package = "inotify@0.11.0", platforms = ["linux-arm64", "linux-x86_64"] },
-    { package = "libc@0.2.180" },
-    { package = "log@0.4.29" },
+    { package = "libc@0.2.192" },
+    { package = "log@0.4.35" },
     { package = "mio@1.1.1", platforms = ["linux-arm64", "linux-x86_64"] },
     { package = "notify-types@2.1.0" },
     { package = "walkdir@2.5.0" },
@@ -2118,34 +2116,6 @@ features = [
     { name = "default" },
     { name = "i128" },
     { name = "std" },
-]
-
-[deps."num_enum@0.7.6"]
-name = "num_enum"
-version = "0.7.6"
-hash = "sha256-5+5WYWpBM51eMqgt6hDEbTUKYSTmxyHj57GKrlrXqtg="
-features = [
-    { name = "default" },
-    { name = "std" },
-]
-dependencies = [
-    { package = "num_enum_derive@0.7.6" },
-    { package = "rustversion@1.0.22" },
-]
-
-[deps."num_enum_derive@0.7.6"]
-name = "num_enum_derive"
-version = "0.7.6"
-hash = "sha256-f0B+UAyEEZgdzeAYY5wYQUZCx+BAjpzVnb14oFh6tSY="
-features = [
-    { name = "proc-macro-crate" },
-    { name = "std" },
-]
-dependencies = [
-    { package = "proc-macro-crate@3.5.0" },
-    { package = "proc-macro2@1.0.106" },
-    { package = "quote@1.0.47" },
-    { package = "syn@2.0.119" },
 ]
 
 [deps."objc2-encode@4.1.0"]
@@ -2224,7 +2194,7 @@ dependencies = [
     { package = "sequence_trie@0.3.6" },
     { package = "serde@1.0.228" },
     { package = "serde_json@1.0.149" },
-    { package = "smallvec@1.15.1" },
+    { package = "smallvec@1.16.7" },
     { package = "sorted_vector_map@0.2.1" },
     { package = "static_assertions@1.1.0" },
     { package = "static_interner@0.1.3" },
@@ -2241,14 +2211,6 @@ dependencies = [
     { package = "proc-macro2@1.0.106" },
     { package = "quote@1.0.47" },
     { package = "syn@2.0.119" },
-]
-
-[deps."page_size@0.6.0"]
-name = "page_size"
-version = "0.6.0"
-hash = "sha256-iPgYbpgnZ9gOVWODIUvoWkLRr2IMavCjKr6SgOkWJM0="
-dependencies = [
-    { package = "libc@0.2.180" },
 ]
 
 [deps."parking_lot@0.12.5"]
@@ -2270,8 +2232,8 @@ version = "0.9.12"
 hash = "sha256-EoLH+cNcdZnNTXHLU6St1b4fUYXyMfaWIEdHGivqv2g="
 dependencies = [
     { package = "cfg-if@1.0.4" },
-    { package = "libc@0.2.180" },
-    { package = "smallvec@1.15.1" },
+    { package = "libc@0.2.192" },
+    { package = "smallvec@1.16.7" },
 ]
 
 [deps."percent-encoding@2.3.2"]
@@ -2319,11 +2281,6 @@ hash = "sha256-8R4WIo1/7ILu7CArH+uei26ebdoiBhanS4D6LjMUSdA="
 dependencies = [
     { package = "pin-project-internal@1.1.13" },
 ]
-
-[deps."pkg-config@0.3.33"]
-name = "pkg-config"
-version = "0.3.33"
-hash = "sha256-wkdChwOn8D1zz8qv3oanI2/G/j2LAF2B51XdUyv7dXM="
 
 [deps."portable-atomic-util@0.2.4"]
 name = "portable-atomic-util"
@@ -2375,14 +2332,6 @@ dependencies = [
     { package = "syn@2.0.119" },
 ]
 
-[deps."proc-macro-crate@3.5.0"]
-name = "proc-macro-crate"
-version = "3.5.0"
-hash = "sha256-hPue0gIQMas4ULaS9uY7z4p67f2U7LuWF/rdSk0zLt0="
-dependencies = [
-    { package = "toml_edit@0.25.11+spec-1.1.0" },
-]
-
 [deps."proc-macro2@1.0.106"]
 name = "proc-macro2"
 version = "1.0.106"
@@ -2406,7 +2355,7 @@ features = [
 dependencies = [
     { package = "heck@0.5.0" },
     { package = "itertools@0.14.0" },
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
     { package = "multimap@0.10.1" },
     { package = "petgraph@0.8.3" },
     { package = "prettyplease@0.2.37" },
@@ -2508,7 +2457,7 @@ features = [
 ]
 dependencies = [
     { package = "env_logger@0.11.8" },
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
     { package = "rand@0.10.3" },
 ]
 
@@ -2687,7 +2636,7 @@ features = [
 dependencies = [
     { package = "cfg-if@1.0.4" },
     { package = "getrandom@0.2.17" },
-    { package = "libc@0.2.180", platforms = ["linux-arm64", "macos-arm64"] },
+    { package = "libc@0.2.192", platforms = ["linux-arm64", "macos-arm64"] },
     { package = "untrusted@0.9.0" },
 ]
 
@@ -2709,7 +2658,7 @@ features = [
 dependencies = [
     { package = "bitflags@2.13.2" },
     { package = "errno@0.3.14", rename = "libc_errno", platforms = ["macos-arm64", "macos-x86_64"] },
-    { package = "libc@0.2.180", platforms = ["macos-arm64", "macos-x86_64"] },
+    { package = "libc@0.2.192", platforms = ["macos-arm64", "macos-x86_64"] },
     { package = "linux-raw-sys@0.11.0", platforms = ["linux-arm64", "linux-x86_64"] },
 ]
 
@@ -2763,7 +2712,7 @@ features = [
     { name = "tls12" },
 ]
 dependencies = [
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
     { package = "once_cell@1.21.4" },
     { package = "ring@0.17.14" },
     { package = "rustls-pki-types@1.14.0", rename = "pki_types" },
@@ -2808,7 +2757,7 @@ version = "2.17.0"
 hash = "sha256-MVU61ESIsr4hxsy0a9oAD0ViiU9zx1dwVgLopl1GcwA="
 dependencies = [
     { package = "core-foundation-sys@0.8.7" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."security-framework@3.7.0"]
@@ -2825,7 +2774,7 @@ dependencies = [
     { package = "bitflags@2.13.2" },
     { package = "core-foundation-sys@0.8.7" },
     { package = "core-foundation@0.10.1" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "security-framework-sys@2.17.0" },
 ]
 
@@ -2998,10 +2947,10 @@ features = [
     { name = "std" },
 ]
 
-[deps."smallvec@1.15.1"]
+[deps."smallvec@1.16.7"]
 name = "smallvec"
-version = "1.15.1"
-hash = "sha256-0kSPelZydAJqnfaFuhf+aa3UJ1tZWa9+PA57XrSO0Uw="
+version = "1.16.7"
+hash = "sha256-qx6Wn7S82bG5ABVPWwmk5FgFDR6UpKMIThIBgSSBhPs="
 features = [
     { name = "const_generics" },
     { name = "const_new" },
@@ -3020,7 +2969,7 @@ features = [
     { name = "all" },
 ]
 dependencies = [
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."sorted_vector_map@0.2.1"]
@@ -3239,7 +3188,7 @@ version = "0.4.46"
 hash = "sha256-6tJGJLE04B/ZAM/dUVGOVqljVj020kx1SCkhcwFz7+s="
 dependencies = [
     { package = "filetime@0.2.29" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
 ]
 
 [deps."tempfile@3.24.0"]
@@ -3338,7 +3287,7 @@ dependencies = [
     { package = "bytes@1.12.1" },
     { package = "futures-core@0.3.34" },
     { package = "futures-sink@0.3.34" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "pin-project-lite@0.2.17" },
     { package = "tokio@1.50.0" },
 ]
@@ -3364,7 +3313,7 @@ features = [
 ]
 dependencies = [
     { package = "bytes@1.12.1" },
-    { package = "libc@0.2.180" },
+    { package = "libc@0.2.192" },
     { package = "mio@1.1.1" },
     { package = "pin-project-lite@0.2.17" },
     { package = "socket2@0.6.5" },
@@ -3803,7 +3752,7 @@ features = [
 dependencies = [
     { package = "base64@0.22.1" },
     { package = "flate2@1.1.8" },
-    { package = "log@0.4.29" },
+    { package = "log@0.4.35" },
     { package = "once_cell@1.21.4" },
     { package = "rustls-pki-types@1.14.0" },
     { package = "rustls@0.23.36" },
@@ -3907,25 +3856,10 @@ dependencies = [
     { package = "rustls-pki-types@1.14.0", rename = "pki_types" },
 ]
 
-[deps."winapi-i686-pc-windows-gnu@0.4.0"]
-name = "winapi-i686-pc-windows-gnu"
-version = "0.4.0"
-hash = "sha256-N396W/yUl6kq/bJGYY5VjIRChMqPyH5lVY9kFGScMBY="
-
 [deps."winapi-util@0.1.11"]
 name = "winapi-util"
 version = "0.1.11"
 hash = "sha256-28/CiT9fwalxeRUMD5rkTtqwbJs8r10gSS6qCLQa/hU="
-
-[deps."winapi-x86_64-pc-windows-gnu@0.4.0"]
-name = "winapi-x86_64-pc-windows-gnu"
-version = "0.4.0"
-hash = "sha256-ctGdKJNOStxgKGxt6soRgjxcMfCdxIHKDs+jpWmlPlg="
-
-[deps."winapi@0.3.9"]
-name = "winapi"
-version = "0.3.9"
-hash = "sha256-VmNwJmtPZGDHsMoqYUGPMQ49bO8NAoXR5hcty/N4o+Q="
 
 [deps."windows-core@0.62.2"]
 name = "windows-core"
@@ -4165,27 +4099,27 @@ dependencies = [
     { package = "zerofrom@0.1.6" },
 ]
 
-[deps."zerocopy-derive@0.8.37"]
+[deps."zerocopy-derive@0.8.66"]
 name = "zerocopy-derive"
-version = "0.8.37"
-hash = "sha256-AUFK6xMYZtPpeu//QoJyIkiBQxe5EI0wTQfFDUGfLmk="
+version = "0.8.66"
+hash = "sha256-eXFCbJ05ZE2O6c6b5BLlxpfd73SRfmei0k+i/I19lzc="
 dependencies = [
     { package = "proc-macro2@1.0.106" },
     { package = "quote@1.0.47" },
     { package = "syn@2.0.119" },
 ]
 
-[deps."zerocopy@0.8.37"]
+[deps."zerocopy@0.8.66"]
 name = "zerocopy"
-version = "0.8.37"
-hash = "sha256-xO4f8z368xpi8JXaOAON5fwCGiS6Jj+/MfHsJ55YnOU="
+version = "0.8.66"
+hash = "sha256-zuN7KRmNeKXqPQNR+U10DVF8S2QgmOmloklED5Rdv1I="
 features = [
     { name = "derive", platforms = ["linux-arm64", "linux-x86_64"] },
     { name = "simd" },
     { name = "zerocopy-derive", platforms = ["linux-arm64", "linux-x86_64"] },
 ]
 dependencies = [
-    { package = "zerocopy-derive@0.8.37", platforms = ["linux-arm64", "linux-x86_64"] },
+    { package = "zerocopy-derive@0.8.66", platforms = ["linux-arm64", "linux-x86_64"] },
 ]
 
 [deps."zerofrom-derive@0.1.6"]

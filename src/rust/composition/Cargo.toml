@@ -6,12 +6,13 @@ description = "Composition backend trait for FUSE and symlink-based repository v
 
 [features]
 default = []
-fuse = ["dep:fuser", "dep:libc"]
-fuse-t = ["dep:libc"]
+fuse = ["dep:fuser"]
+fuse-t = []
 watcher = ["dep:notify", "dep:notify-debouncer-mini"]
 
 [dependencies]
 dirs.workspace = true
+libc.workspace = true
 log.workspace = true
 nix-eval.workspace = true
 serde.workspace = true
@@ -21,7 +22,6 @@ toml.workspace = true
 
 # Optional FUSE support (Linux: fuser crate, macOS: direct libfuse3 FFI)
 fuser = { workspace = true, optional = true }
-libc = { workspace = true, optional = true }
 
 # Optional file watcher support
 notify = { workspace = true, optional = true }

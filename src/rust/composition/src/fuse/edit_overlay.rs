@@ -34,6 +34,7 @@ use log::debug;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::SystemTime;
@@ -94,33 +95,13 @@ impl EditOverlay {
     }
 
     /// Check if a file has been edited
+    ///
+    /// The overlay directory decides, not the cache: `tk compose reset` reverts
+    /// edits from another process.
     pub fn is_edited(&self, cell_name: &str, relative_path: &Path) -> bool {
-        // First check cache
-        {
-            let cache = self.edited_files.read().unwrap();
-            if cache.contains_key(&(cell_name.to_string(), relative_path.to_path_buf())) {
-                return true;
-            }
-        }
-
-        // Check filesystem
-        let overlay_path = self.overlay_path(cell_name, relative_path);
-        if overlay_path.exists() {
-            // Update cache
-            if let Ok(meta) = fs::metadata(&overlay_path) {
-                let info = EditedFileInfo {
-                    cell_name: cell_name.to_string(),
-                    relative_path: relative_path.to_path_buf(),
-                    size: meta.len(),
-                    mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                };
-                let mut cache = self.edited_files.write().unwrap();
-                cache.insert((cell_name.to_string(), relative_path.to_path_buf()), info);
-            }
-            return true;
-        }
-
-        false
+        // Directories only lead to edited files
+        fs::symlink_metadata(self.overlay_path(cell_name, relative_path))
+            .is_ok_and(|meta| !meta.is_dir())
     }
 
     /// Get the path to read from (overlay if edited, original otherwise)
@@ -165,7 +146,17 @@ impl EditOverlay {
             original_path.display(),
             overlay_path.display()
         );
+        if original_path.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(original_path)?, &overlay_path)?;
+            return Ok(overlay_path);
+        }
         fs::copy(original_path, &overlay_path)?;
+
+        // The copy takes the original's permissions, and files in the Nix store
+        // are read-only
+        let mut permissions = fs::metadata(&overlay_path)?.permissions();
+        permissions.set_mode(permissions.mode() | 0o200);
+        fs::set_permissions(&overlay_path, permissions)?;
 
         // Update cache
         if let Ok(meta) = fs::metadata(&overlay_path) {
@@ -293,7 +284,8 @@ impl EditOverlay {
 
     /// List all edited files
     pub fn list_edited(&self) -> Vec<EditedFileInfo> {
-        // Scan the edits directory to ensure cache is up to date
+        // Fill the cache from the edits directory, which may have changed since
+        self.edited_files.write().unwrap().clear();
         self.scan_edits_dir();
 
         let cache = self.edited_files.read().unwrap();
