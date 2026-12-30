@@ -1,0 +1,25 @@
+python: reject the `native` link strategy.
+
+turnkey does not support it: no such binary builds. Without
+`executable_name`, analysis fails on `soname = None`; with it, the static
+extension loader doesn't compile (no `Python.h`), and it calls
+`_PyImport_FixupExtensionObject`, which turnkey's CPython offers no way to
+link against. Analysis now says so, whether the strategy comes from the
+target or from its Python toolchain.
+
+--- a/python/linking/native_python_util.bzl
++++ b/python/linking/native_python_util.bzl
+@@ -112,9 +112,12 @@
+         # cxx toolchain is required
+         return None
+ 
+-    return NativeLinkStrategy(
++    strategy = NativeLinkStrategy(
+         ctx.attrs.native_link_strategy or ctx.attrs._python_toolchain[PythonToolchainInfo].native_link_strategy,
+     )
++    if strategy == NativeLinkStrategy("native"):
++        fail("{}: turnkey's prelude does not support the `native` Python link strategy. Remove `native_link_strategy` from the target, or from its Python toolchain if it is set there (the default is `separate`).".format(ctx.label))
++    return strategy
+ 
+ def merge_cxx_extension_info(
+     actions: AnalysisActions,

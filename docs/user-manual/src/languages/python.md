@@ -64,6 +64,11 @@ python_test(
 )
 ```
 
+turnkey does not support the `native` link strategy: a `python_binary` or
+`python_test` that gets it, from its `native_link_strategy` attribute or from
+its Python toolchain, fails analysis. Leave the attribute out; the default is
+`separate`.
+
 ## External Dependencies
 
 Reference packages via the `pydeps` cell:
