@@ -22,6 +22,19 @@ the shell (`turnkey.buck2.toolchainsCell`), which symlinks it at
 `toolchains-cell` package. The composition daemon builds that package like
 every other `*-cell`.
 
+### One Definition per Target
+
+Some mappings define targets of the same name: a plain entry and its meta
+toolchain (`python` and `python-toolchain`), or `solc` and
+`solidity-toolchain`. The cell defines each target once:
+
+- A declared toolchain wins over an implicit one. `rust` pulls in `python`,
+  but with `python-toolchain` declared the targets come from that.
+- Between two implicit ones, the meta toolchain (`*-toolchain`) wins, as with
+  `rust` and `go-toolchain`.
+- Any other clash, such as declaring both `rust` and `rust-toolchain`, fails
+  evaluation. Declare one of them.
+
 ### Mapping Structure
 
 ```nix

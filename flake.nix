@@ -423,6 +423,28 @@
                   solidity-toolchain = { };
                 };
               };
+              # A plain entry and a meta toolchain define targets of the same
+              # names; the cell must define each once, from the given entry
+              definesPythonOnceFrom =
+                entry: declared:
+                let
+                  cell = toolchainsCell { declaredToolchains = lib.genAttrs declared (_: { }); };
+                  definitions = lib.length (lib.splitString ''name = "python_bootstrap",'' cell.buckFile) - 1;
+                in
+                definitions == 1
+                && lib.hasInfix ''
+                  system_python_bootstrap_toolchain(
+                      name = "python_bootstrap",
+                      visibility = ["PUBLIC"],
+                      interpreter = "/nix/store/stand-in-${entry}/bin/python3",
+                  )'' cell.buckFile
+                && lib.length (lib.splitString ''name = "python",'' cell.buckFile) == 2;
+              bothRustCell = toolchainsCell {
+                declaredToolchains = {
+                  rust = { };
+                  rust-toolchain = { };
+                };
+              };
 
               buckconfig =
                 testCache:
@@ -551,6 +573,24 @@
             assert lib.assertMsg
               (lib.hasInfix ''clippy_driver = "/nix/store/stand-in-clippy/bin/clippy-driver"'' clippyFallbackCell.buckFile)
               "toolchains cell: the Rust toolchain's clippy-driver can't come from the clippy registry entry";
+            assert lib.assertMsg (
+              definesPythonOnceFrom "python-toolchain" [
+                "rust"
+                "python-toolchain"
+              ]
+              && definesPythonOnceFrom "python" [
+                "rust-toolchain"
+                "python"
+              ]
+              # Both implicit: the meta toolchain's
+              && definesPythonOnceFrom "python-toolchain" [
+                "go-toolchain"
+                "rust"
+              ]
+            ) "toolchains cell: python_bootstrap is not defined once, by the toolchain that wins";
+            assert lib.assertMsg (
+              !(builtins.tryEval bothRustCell.buckFile).success
+            ) "toolchains cell: rust and rust-toolchain both declared don't fail evaluation";
             assert lib.assertMsg (builtins.elem "lld" goCell.runtimeDeps)
               "toolchains cell: cxx's actions don't get lld on PATH";
             assert lib.assertMsg (lib.hasInfix ''"${preprocessor}/bin"'' mdbookCell.buckFile)

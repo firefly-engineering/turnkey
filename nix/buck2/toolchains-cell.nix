@@ -1,8 +1,9 @@
 # The toolchains cell's content, from the declared toolchains.
 #
 # Pure: which Buck2 toolchains the cell defines (the declared ones with a
-# mapping, their implicit dependencies and the always-included ones), what
-# their actions need on PATH, and the cell's BUCK file.
+# mapping, their implicit dependencies and the always-included ones, with each
+# target defined once), what their actions need on PATH, and the cell's BUCK
+# file.
 # toolchains-cell-package.nix builds the cell from it;
 # checks.buck2-generators tests it.
 { lib }:
@@ -25,14 +26,27 @@ let
     name: mappings ? ${name} && !(mappings.${name}.skip or false)
   ) toolchainNames;
 
-  # Collect all implicit dependencies transitively
+  targetNames = name: map (t: t.name) (mappings.${name}.targets or [ ]);
+
+  # Whether the others already define every target `name` would define
+  coveredBy =
+    others: name:
+    let
+      defined = builtins.concatMap targetNames others;
+      wanted = targetNames name;
+    in
+    wanted != [ ] && lib.all (t: builtins.elem t defined) wanted;
+
+  # Collect all implicit dependencies transitively. A declared toolchain wins
+  # over an implicit one: a dependency whose targets the declared ones all
+  # define is left out.
   collectDeps =
     toolchains:
     let
       directDeps = builtins.concatMap (name: mappings.${name}.implicitDependencies or [ ]) toolchains;
       # Only include deps that have mappings and aren't skipped
       validDeps = builtins.filter (
-        name: mappings ? ${name} && !(mappings.${name}.skip or false)
+        name: mappings ? ${name} && !(mappings.${name}.skip or false) && !(coveredBy buck2Toolchains name)
       ) directDeps;
       allDeps = lib.unique (toolchains ++ validDeps);
     in
@@ -42,12 +56,42 @@ let
   # All toolchains including implicit dependencies
   allToolchains = collectDeps buck2Toolchains;
 
+  # Two implicit dependencies can define the same targets too (rust pulls in
+  # python, go-toolchain pulls in python-toolchain): the meta toolchain wins
+  isMeta = lib.hasSuffix "-toolchain";
+  implicitMeta = builtins.filter (
+    name: isMeta name && !(builtins.elem name buck2Toolchains)
+  ) allToolchains;
+  keptToolchains = builtins.filter (
+    name: builtins.elem name buck2Toolchains || isMeta name || !(coveredBy implicitMeta name)
+  ) allToolchains;
+
   # Add always-include toolchains (like genrule)
   alwaysIncluded = builtins.filter (name: mappings.${name}.alwaysInclude or false) (
     builtins.attrNames mappings
   );
 
-  finalToolchains = lib.unique (allToolchains ++ alwaysIncluded);
+  candidateToolchains = lib.unique (keptToolchains ++ alwaysIncluded);
+
+  # Targets more than one of the cell's toolchains would define, which buck2
+  # refuses to load
+  clashes = lib.filterAttrs (_: definitions: builtins.length definitions > 1) (
+    lib.groupBy (d: d.target) (
+      builtins.concatMap (
+        toolchain: map (target: { inherit target toolchain; }) (targetNames toolchain)
+      ) candidateToolchains
+    )
+  );
+
+  finalToolchains =
+    if clashes == { } then
+      candidateToolchains
+    else
+      let
+        target = builtins.head (builtins.attrNames clashes);
+        names = lib.concatMapStringsSep " and " (d: d.toolchain) clashes.${target};
+      in
+      throw "turnkey: ${names} each define the toolchains cell's ${target} target; declare one of them";
 
   # Collect runtime dependencies from all active toolchains
   # These are packages that must be in PATH for Buck2 actions (e.g., clang for cxx)
@@ -110,18 +154,12 @@ let
     );
 
   # The solc the cell's solc target runs, for the dev shell's FOUNDRY_SOLC, or
-  # null without one. Both solc and solidity-toolchain map to a target named
-  # solc; declaring both would define it twice, so there is no solc to pick.
+  # null without one
   solcPath =
     let
-      solcTargets = builtins.filter (t: t.name == "solc") cellTargets;
+      solcTarget = lib.findFirst (t: t.name == "solc") null cellTargets;
     in
-    if solcTargets == [ ] then
-      null
-    else if builtins.length solcTargets > 1 then
-      throw "turnkey: both solc and solidity-toolchain are declared, and each defines the toolchains cell's solc target; declare one of them"
-    else
-      (builtins.head solcTargets).attrs.solc_path;
+    if solcTarget == null then null else solcTarget.attrs.solc_path;
 
   # The complete rules.star file content
   buckFile = ''
