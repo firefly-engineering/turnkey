@@ -1,0 +1,49 @@
+python_test: let packaging results be uploaded.
+
+python_test packaged its executable with `allow_cache_upload = False`, which
+overrides the execution platform: with the build service on, its locally run
+packaging was never uploaded (docs/specs/build-service.md). It now follows the
+rule python_binary does: the target's `allow_cache_upload` if set, otherwise
+the C++ toolchain's setting. python_test gets that attribute, which it only had
+as cxx_binary's unsettable default.
+
+--- a/decls/python_rules.bzl
++++ b/decls/python_rules.bzl
+@@ -690,6 +690,7 @@
+         | buck.licenses_arg()
+         | buck.labels_arg()
+         | buck.contacts_arg()
++        | buck.allow_cache_upload_arg()
+         | _typing_arg()
+         | test_common.attributes()
+         | _python_test_attrs()
+--- a/python/python_test.bzl
++++ b/python/python_test.bzl
+@@ -7,6 +7,8 @@
+ # above-listed licenses.
+ 
+ load("@prelude//:paths.bzl", "paths")
++load("@prelude//cxx:cxx_context.bzl", "get_opt_cxx_toolchain_info")
++load("@prelude//cxx:cxx_utility.bzl", "cxx_attrs_get_allow_cache_upload")
+ load("@prelude//python:compute_providers.bzl", "ExecutableType")
+ load("@prelude//utils:utils.bzl", "from_named_set", "value_or")
+ load(":interface.bzl", "EntryPointKind")
+@@ -52,6 +54,9 @@
+     outplace_resources = qualify_srcs(ctx.label, ctx.attrs.base_module, outplace_resources_map)
+     resources = qualify_srcs(ctx.label, ctx.attrs.base_module, resources_map)
+ 
++    cxx_toolchain_info = get_opt_cxx_toolchain_info(ctx)
++    toolchain_allow_cache_upload = cxx_toolchain_info.cxx_compiler_info.allow_cache_upload if cxx_toolchain_info else None
++
+     return python_executable(
+         ctx,
+         (EntryPointKind("module"), main_module),
+@@ -60,7 +65,7 @@
+         standalone_resources,
+         outplace_resources,
+         compile = value_or(ctx.attrs.compile, False),
+-        allow_cache_upload = False,
++        allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs, toolchain_allow_cache_upload),
+         executable_type = ExecutableType("test"),
+     )
+ 
