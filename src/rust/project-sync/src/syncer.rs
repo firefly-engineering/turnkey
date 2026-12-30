@@ -1,9 +1,10 @@
 //! Regenerating a project's stale deps files
 //!
 //! A [`Syncer`] checks each `[[deps]]` rule of a project's sync config
-//! with [`crate::staleness`], and regenerates a stale target by running
-//! the rule's generator from the project root and writing its stdout to
-//! the target. Rules run in config order, so a rule whose target is
+//! with [`crate::staleness`] and against the generator command recorded for
+//! it (`generator_record`), and regenerates a stale target by running the
+//! rule's generator from the project root and writing its stdout to the
+//! target. Rules run in config order, so a rule whose target is
 //! another's source comes after it in `sync.toml`.
 
 use std::io::Write;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::config::{Config, DepsRule};
+use crate::generator_record;
 use crate::launch::Launcher;
 use crate::staleness;
 use gostd::filepath;
@@ -47,11 +49,13 @@ pub struct Syncer {
     pub launcher: Launcher,
 }
 
-/// Where a rule's target stands against its sources
+/// Where a rule's target stands against its sources and generator command
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Freshness {
     Fresh,
     Stale,
+    /// The rule's generator command isn't the one recorded for it
+    CommandChanged,
     /// None of the rule's sources exists (Go enabled in a project without
     /// a go.mod), so there is nothing to generate the target from
     NoSources,
@@ -128,6 +132,18 @@ impl Syncer {
                 }
             };
 
+            // A fresh target this checkout has no record for is taken to
+            // come from the current command, so that a fresh clone doesn't
+            // rerun every generator
+            if state == Freshness::Fresh
+                && regenerate
+                && !self.dry_run
+                && let Err(e) = self.record_first(&rule)
+            {
+                result.errors.push(e.context(rule.name.clone()));
+                continue;
+            }
+
             match state {
                 Freshness::NoSources => {
                     if self.verbose {
@@ -140,13 +156,16 @@ impl Syncer {
                     }
                     continue;
                 }
-                Freshness::Stale if !regenerate => {
-                    self.say(format_args!(
-                        "{}: stale ({} newer than {})\n",
-                        rule.name,
-                        rule.sources.join(", "),
-                        rule.target
-                    ));
+                Freshness::Stale | Freshness::CommandChanged if !regenerate => {
+                    let reason = if state == Freshness::CommandChanged {
+                        format!(
+                            "generator command changed since {} was generated",
+                            rule.target
+                        )
+                    } else {
+                        format!("{} newer than {}", rule.sources.join(", "), rule.target)
+                    };
+                    self.say(format_args!("{}: stale ({reason})\n", rule.name));
                     any_stale = true;
                     continue;
                 }
@@ -164,7 +183,7 @@ impl Syncer {
                     }
                     continue;
                 }
-                Freshness::Stale => {}
+                Freshness::Stale | Freshness::CommandChanged => {}
             }
 
             any_stale = true;
@@ -211,10 +230,19 @@ impl Syncer {
             .collect())
     }
 
+    /// Records rule's generator command unless one is recorded already
+    fn record_first(&self, rule: &DepsRule) -> Result<()> {
+        if generator_record::get(&self.root, &rule.name)?.is_none() {
+            generator_record::set(&self.root, &rule.name, &rule.generator)?;
+        }
+        Ok(())
+    }
+
     /// Compares a rule's target with the sources that exist; a missing
     /// source (a go.sum in a module without dependencies) doesn't count.
     /// The sources include those the target lists under the rule's
-    /// `target_sources`, and a target that lists none is stale.
+    /// `target_sources`, and a target that lists none is stale. So is one
+    /// whose recorded generator command differs from the rule's.
     fn freshness(&self, rule: &DepsRule) -> Result<Freshness> {
         let mut sources: Vec<PathBuf> = rule
             .sources
@@ -233,15 +261,24 @@ impl Syncer {
             );
         }
         let result = staleness::check(&sources, &target)?;
+        if result.newest_source.is_none() {
+            return Ok(Freshness::NoSources);
+        }
+        let recorded = generator_record::get(&self.root, &rule.name)?;
         Ok(match () {
-            _ if result.newest_source.is_none() => Freshness::NoSources,
+            // A deleted target is just stale: nothing was generated
+            _ if !result.target_missing
+                && recorded.is_some_and(|command| command != rule.generator) =>
+            {
+                Freshness::CommandChanged
+            }
             _ if result.stale || !listed => Freshness::Stale,
             _ => Freshness::Fresh,
         })
     }
 
-    /// Runs rule's generator from the project root, and writes its stdout
-    /// to the rule's target
+    /// Runs rule's generator from the project root, writes its stdout to
+    /// the rule's target, and records the command
     fn regenerate(&mut self, rule: &DepsRule) -> Result<()> {
         let Some((program, args)) = rule.generator.split_first() else {
             bail!("no generator command specified");
@@ -286,7 +323,7 @@ impl Syncer {
         .context("failed to write target")?;
         file.write_all(&output.stdout)
             .context("failed to write target")?;
-        Ok(())
+        generator_record::set(&self.root, &rule.name, &rule.generator)
     }
 
     fn say(&mut self, message: std::fmt::Arguments<'_>) {
@@ -523,5 +560,143 @@ mod tests {
         assert_eq!(target_sources(&target, "sources").unwrap(), (vec![], false));
         std::fs::remove_file(&target).unwrap();
         assert_eq!(target_sources(&target, "sources").unwrap(), (vec![], false));
+    }
+
+    /// A writer the test can read back, for the syncer's messages
+    #[derive(Clone, Default)]
+    struct Messages(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    impl Messages {
+        fn take(&self) -> String {
+            String::from_utf8(std::mem::take(&mut *self.0.borrow_mut())).unwrap()
+        }
+    }
+
+    impl Write for Messages {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn echo(word: &str) -> Vec<String> {
+        vec!["echo".into(), word.into()]
+    }
+
+    fn read(path: PathBuf) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn record_contents(root: &tempfile::TempDir) -> Option<String> {
+        std::fs::read_to_string(root.path().join(generator_record::PATH)).ok()
+    }
+
+    #[test]
+    fn a_changed_generator_command_makes_a_rule_stale_once() {
+        let (mut s, root) = new_syncer(&["rust"]);
+        let messages = Messages::default();
+        s.output = Box::new(messages.clone());
+        s.sync_deps().unwrap();
+        assert!(!s.check().unwrap().1);
+        messages.take();
+
+        s.config.deps[0].generator = echo("other");
+        assert!(s.check().unwrap().1);
+        assert_eq!(
+            messages.take(),
+            "rust: stale (generator command changed since rust.out was generated)\n"
+        );
+
+        assert_eq!(s.sync_deps().unwrap().synced, 1);
+        assert_eq!(read(root.path().join("rust.out")), "other\n");
+        assert_eq!(s.sync_deps().unwrap().synced, 0);
+        assert!(!s.check().unwrap().1);
+    }
+
+    #[test]
+    fn a_fresh_target_without_a_record_is_recorded_not_regenerated() {
+        let (mut s, root) = new_syncer(&["go"]);
+        std::fs::write(root.path().join("go.out"), "committed\n").unwrap();
+
+        assert_eq!(s.sync_deps().unwrap().synced, 0);
+        assert_eq!(read(root.path().join("go.out")), "committed\n");
+
+        s.config.deps[0].generator = echo("other");
+        assert_eq!(s.sync_deps().unwrap().synced, 1);
+        assert_eq!(read(root.path().join("go.out")), "other\n");
+    }
+
+    #[test]
+    fn a_failed_regeneration_leaves_a_changed_command_stale() {
+        let (mut s, _root) = new_syncer(&["go"]);
+        s.sync_deps().unwrap();
+        s.config.deps[0].generator = vec!["false".into()];
+
+        assert_eq!(s.sync_deps().unwrap().errors.len(), 1);
+        assert!(s.check().unwrap().1);
+        assert_eq!(s.sync_deps().unwrap().errors.len(), 1);
+    }
+
+    #[test]
+    fn check_and_dry_runs_leave_the_record_alone() {
+        let (mut s, root) = new_syncer(&["go"]);
+        std::fs::write(root.path().join("go.out"), "committed\n").unwrap();
+        let rule = s.config.deps[0].clone();
+
+        s.check().unwrap();
+        s.dry_run = true;
+        s.sync_deps().unwrap();
+        s.sync_rule(&rule).unwrap();
+        assert_eq!(record_contents(&root), None);
+
+        s.dry_run = false;
+        s.sync_deps().unwrap();
+        let recorded = record_contents(&root);
+        s.config.deps[0].generator = echo("other");
+        s.check().unwrap();
+        s.dry_run = true;
+        assert_eq!(s.sync_deps().unwrap().synced, 1);
+        assert_eq!(record_contents(&root), recorded);
+    }
+
+    #[test]
+    fn a_deleted_target_is_not_blamed_on_the_command() {
+        let (mut s, root) = new_syncer(&["go"]);
+        let messages = Messages::default();
+        s.output = Box::new(messages.clone());
+        s.sync_deps().unwrap();
+        std::fs::remove_file(root.path().join("go.out")).unwrap();
+        s.config.deps[0].generator = echo("other");
+        messages.take();
+
+        assert!(s.check().unwrap().1);
+        assert_eq!(messages.take(), "go: stale (go.src newer than go.out)\n");
+    }
+
+    // tw regenerates through sync_rule, stale or not
+    #[test]
+    fn a_forced_regeneration_records_the_command() {
+        let (mut s, _root) = new_syncer(&["go"]);
+        s.sync_deps().unwrap();
+        s.config.deps[0].generator = echo("other");
+        let rule = s.config.deps[0].clone();
+
+        s.sync_rule(&rule).unwrap();
+        assert!(!s.check().unwrap().1);
+    }
+
+    #[test]
+    fn syncing_one_rule_keeps_the_others_records() {
+        let (mut s, _root) = new_syncer(&["go", "rust"]);
+        s.sync_deps().unwrap();
+        s.config.deps[0].generator = echo("other");
+        s.only = vec!["rust".into()];
+        s.sync_deps().unwrap();
+
+        s.only = Vec::new();
+        assert_eq!(s.sync_deps().unwrap().synced, 1, "go is still stale");
     }
 }

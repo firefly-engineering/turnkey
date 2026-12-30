@@ -74,6 +74,19 @@ tk sync --dry-run    # show what would be synced without doing it
 - `0` - Success (files synced or nothing to sync)
 - `1` - Sync failed
 
+**What is stale:** a rule's target is regenerated when it is missing, older
+than one of its sources, or lacks its `target_sources` key, and when the
+rule's generator command has changed. A change of flake options such as
+`buck2.platforms` changes the command without touching a source.
+
+To notice that, each checkout records the command of every rule in
+`.turnkey/sync-generators.toml`, which is not committed. The record is
+updated when a target is regenerated (by `tk sync` or `tw`). A target that
+is up to date and has no record yet, as in a fresh clone, gets the current
+command recorded without being regenerated, so only later changes are
+noticed. `tk check` and `tk sync --dry-run` leave the record alone, and a
+new version of a generator with the same command goes unnoticed.
+
 #### tk check
 
 Check if any files are stale without regenerating them. Useful for CI validation.
@@ -229,7 +242,8 @@ generator = ["rustdeps-gen", "--cargo-lock", "Cargo.lock", "--platform", "linux-
 
 Each `[[deps]]` entry defines:
 - `name` - Human-readable name for this rule
-- `sources` - Files that trigger regeneration when modified
+- `sources` - Files that trigger regeneration when modified (a changed
+  `generator` does too, see [tk sync](#tk-sync))
 - `target` - The generated file
 - `generator` - Command to regenerate the target
 - `target_sources` (optional) - A top-level key of the target whose array
