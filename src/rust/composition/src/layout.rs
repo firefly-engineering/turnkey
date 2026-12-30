@@ -322,6 +322,19 @@ impl Layout for Buck2Layout {
 }
 
 impl Buck2Layout {
+    /// Whether the prelude the mount serves has turnkey's execution platform
+    /// (nix/buck2/prelude-extensions/turnkey/platforms).
+    ///
+    /// The prelude comes from the repo's flake, not from this binary: it can
+    /// be one of the repo's own (`buck2.prelude.path`), or an older turnkey's.
+    fn has_turnkey_platform(ctx: &LayoutContext) -> bool {
+        let prelude = match ctx.get_cell("prelude") {
+            Some(cell) => cell.source_path.clone(),
+            None => ctx.repo_root.join("prelude"),
+        };
+        prelude.join("turnkey/platforms/BUCK").is_file()
+    }
+
     /// Generate the .buckconfig content
     fn generate_buckconfig(&self, ctx: &LayoutContext) -> ConfigFile {
         let mut content = String::new();
@@ -397,8 +410,17 @@ impl Buck2Layout {
         content.push_str("[buildfile]\n");
         content.push_str("    name = rules.star\n");
         content.push('\n');
+        // As in nix/buck2/buckconfig.nix: turnkey's execution platform, and
+        // uploads left to it
         content.push_str("[build]\n");
-        content.push_str("    execution_platforms = prelude//platforms:default\n");
+        if Self::has_turnkey_platform(ctx) {
+            content.push_str("    execution_platforms = prelude//turnkey/platforms:host\n");
+            content.push('\n');
+            content.push_str("[buck2]\n");
+            content.push_str("    default_allow_cache_upload = true\n");
+        } else {
+            content.push_str("    execution_platforms = prelude//platforms:default\n");
+        }
 
         ConfigFile::new(".buckconfig", content)
     }
@@ -875,12 +897,61 @@ mod tests {
         assert!(buckconfig.content.contains("[cell_aliases]"));
         assert!(buckconfig.content.contains("[buildfile]"));
         assert!(buckconfig.content.contains("name = rules.star"));
-        assert!(buckconfig.content.contains("[build]"));
-        assert!(buckconfig.content.contains("execution_platforms"));
 
         // Check .buckroot
         let buckroot = configs.iter().find(|c| c.name == ".buckroot").unwrap();
         assert!(buckroot.content.contains("root marker"));
+    }
+
+    /// The .buckconfig of a mount whose prelude cell has these files
+    fn buckconfig_with_prelude(files: &[&str]) -> String {
+        let prelude = tempfile::TempDir::new().unwrap();
+        for file in files {
+            let path = prelude.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let mut ctx = test_context();
+        ctx.cells.push(CellInfo::new("prelude", prelude.path()));
+        let configs = Buck2Layout.generate_config(&ctx);
+        let buckconfig = configs.iter().find(|c| c.name == ".buckconfig").unwrap();
+        buckconfig.content.clone()
+    }
+
+    #[test]
+    fn test_buck2_runs_builds_on_turnkeys_execution_platform() {
+        let buckconfig = buckconfig_with_prelude(&["platforms/BUCK", "turnkey/platforms/BUCK"]);
+
+        assert!(
+            buckconfig
+                .contains("[build]\n    execution_platforms = prelude//turnkey/platforms:host\n")
+        );
+        assert!(buckconfig.contains("[buck2]\n    default_allow_cache_upload = true\n"));
+        // Only the execution platform is turnkey's
+        assert!(buckconfig.contains("target:root//...->prelude//platforms:default"));
+        assert!(!buckconfig.contains("->prelude//turnkey/platforms"));
+    }
+
+    /// A prelude of the repo's own, or an older turnkey's, has no turnkey
+    /// platform
+    #[test]
+    fn test_buck2_keeps_upstreams_execution_platform_for_other_preludes() {
+        let other = buckconfig_with_prelude(&["platforms/BUCK"]);
+        // No prelude cell: the repo's own prelude directory
+        let configs = Buck2Layout.generate_config(&test_context());
+        let without_cell = &configs
+            .iter()
+            .find(|c| c.name == ".buckconfig")
+            .unwrap()
+            .content;
+
+        for buckconfig in [&other, without_cell] {
+            assert!(
+                buckconfig
+                    .contains("[build]\n    execution_platforms = prelude//platforms:default\n")
+            );
+            assert!(!buckconfig.contains("default_allow_cache_upload"));
+        }
     }
 
     #[test]

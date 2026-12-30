@@ -61,7 +61,7 @@ adds only `buck2.shells`, builds the dependency cells, and hands the whole
 value to each shell's devenv module. The main ones:
 
 - `enable` - Enable Buck2 cell generation
-- `prelude.path` - A prelude to use instead of turnkey's (off the supported path; turns test result caching off)
+- `prelude.path` - A prelude to use instead of turnkey's (off the supported path; turns test result caching and the build service off)
 - `go.enable`, `go.depsFile` - Go dependency configuration
 - `rust.enable`, `rust.depsFile` - Rust dependency configuration
 - `python.enable`, `python.depsFile` - Python dependency configuration

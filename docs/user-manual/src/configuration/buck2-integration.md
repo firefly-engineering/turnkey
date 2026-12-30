@@ -110,6 +110,11 @@ off the supported path, and it turns test result caching off:
 turnkey.toolchains.buck2.prelude.path = ./my-prelude;
 ```
 
+Builds then run on that prelude's `prelude//platforms:default` instead of
+turnkey's execution platform. That one runs actions locally too, unless
+`turnkey.build_service` in the buckconfig makes it use a build service; with a
+prelude of your own, the setting has no effect.
+
 ## Directories Buck2 Doesn't See
 
 The generated `.buckconfig`'s `project.ignore` lists directories, relative to

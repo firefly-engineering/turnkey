@@ -52,7 +52,7 @@ pkgs.runCommand "turnkey-prelude"
     # Copy extensions (merged into prelude, can override files)
     ${lib.optionalString hasExtensions ''
       echo "Copying extensions from prelude-extensions/"
-      cp -r ${extensionsDir}/* $out/ 2>/dev/null || true
+      cp -r ${extensionsDir}/* $out/
     ''}
 
     echo "Turnkey prelude built successfully"

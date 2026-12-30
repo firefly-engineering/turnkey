@@ -119,7 +119,9 @@ in
         Off the supported path: turnkey's prelude is part of the pinned
         buck2 release (docs/adr/0002-turnkey-owns-the-buck2-version.md),
         and test result caching is turned off, since turnkey can't know
-        which of this prelude's test rules are cache-safe.
+        which of this prelude's test rules are cache-safe. Builds run on
+        the prelude's own `prelude//platforms:default`, so the build
+        service's switch, `turnkey.build_service`, does nothing.
       '';
     };
 

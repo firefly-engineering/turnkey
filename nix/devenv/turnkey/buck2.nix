@@ -243,6 +243,7 @@ let
     cells = lib.attrValues nixCells;
     inherit toolchainsCellPath testRunnerProtocol;
     testCache = testCache.buckconfig;
+    turnkeyPrelude = !customPrelude;
     goAllowedBuildTags = lib.optionals cfg.go.enable cfg.go.allowedBuildTags;
     inherit (cfg) ignore;
     solidity = solidityBuckconfig;

@@ -141,8 +141,8 @@ In turnkey's own repository, these run plain `buck2`:
   in a fixture project's shell;
 - `scripts/ci-smoke.sh`, whose integration level builds and tests each
   language's example;
-- `check-test-caching` (`src/cmd/check-test-caching/__main__.py`), which
-  runs `buck2 bxl`;
+- `check-test-caching` and `check-execution-platform`
+  (`src/cmd/check-*/__main__.py`), which run `buck2 bxl`;
 - the `starlark-lint` git hook, `buck2 --isolation-dir .turnkey-lint
   starlark lint`. It has a daemon of its own, which `tk` never restarts:
   after a turnkey upgrade, run `buck2 --isolation-dir .turnkey-lint kill`.

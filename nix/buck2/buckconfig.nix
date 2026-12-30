@@ -19,6 +19,9 @@
   # null, or { runner, path, address, tls }: turnkey's test runner, the PATH
   # cached tests get, and the cache endpoint buck2's RE client reads from
   testCache,
+  # Whether the prelude cell is turnkey's own. A consumer's prelude
+  # (buck2.prelude.path) has no turnkey execution platform.
+  turnkeyPrelude ? true,
   # The Go build tags targets may use (buck2.go.allowedBuildTags)
   goAllowedBuildTags ? [ ],
   # The directories buck2 doesn't see besides alwaysIgnored (buck2.ignore)
@@ -72,7 +75,19 @@ in
       name = rules.star
 
   [build]
-      execution_platforms = prelude//platforms:default
+      execution_platforms = ${
+        if turnkeyPrelude then "prelude//turnkey/platforms:host" else "prelude//platforms:default"
+      }
+''
+# Actions that don't say whether their results may be uploaded leave it to the
+# execution platform, which uploads only with the build service on. Otherwise
+# buck2 uploads only the few that ask for it.
++ lib.optionalString turnkeyPrelude ''
+
+  [buck2]
+      default_allow_cache_upload = true
+''
++ ''
 
   [turnkey]
       test_runner_protocol = ${testRunnerProtocol}

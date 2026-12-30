@@ -1,0 +1,67 @@
+# Copyright (c) Firefly Engineering and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""Report what turnkey's execution platform tells buck2, next to upstream's.
+
+Prints one JSON object. A CommandExecutorConfig can't be inspected field by
+field, and compares by identity, so its kind is found by comparing its whole
+repr with that of a config built here.
+"""
+
+def _kinds() -> dict[str, str]:
+    return {
+        # Remote and local, remote first: local runs only what remote
+        # execution failed to run, never racing it and never retrying a
+        # failed action.
+        "fallback": repr(CommandExecutorConfig(
+            local_enabled = True,
+            remote_enabled = True,
+            remote_cache_enabled = True,
+            allow_cache_uploads = True,
+            remote_execution_properties = {},
+            remote_execution_use_case = "buck2-default",
+            use_limited_hybrid = True,
+            allow_limited_hybrid_fallbacks = True,
+            allow_hybrid_fallbacks_on_failure = False,
+        )),
+        # Local only, reading and writing the remote cache
+        "local-cached": repr(CommandExecutorConfig(
+            local_enabled = True,
+            remote_enabled = False,
+            remote_cache_enabled = True,
+            allow_cache_uploads = True,
+            remote_execution_properties = {},
+        )),
+    }
+
+def _impl(ctx):
+    providers = ctx.analysis(ctx.cli_args.platform).providers()
+    upstream = ctx.analysis(ctx.cli_args.upstream).providers()
+    info = providers[ExecutionPlatformInfo]
+    upstream_info = upstream[ExecutionPlatformInfo]
+    registration = providers[ExecutionPlatformRegistrationInfo]
+    upstream_registration = upstream[ExecutionPlatformRegistrationInfo]
+
+    executor = repr(info.executor_config)
+    kinds = _kinds() | {"upstream": repr(upstream_info.executor_config)}
+    matching = [kind for kind, expected in kinds.items() if executor == expected]
+
+    ctx.output.print_json({
+        "executor": matching[0] if matching else executor,
+        # What buck2 derives the execution configuration from, and so the
+        # output paths of everything built to run in an action
+        "same_configuration": repr(info.configuration) == repr(upstream_info.configuration) and
+                              info.label == upstream_info.label and
+                              registration.exec_marker_constraint == upstream_registration.exec_marker_constraint,
+        "registered": [repr(platform) for platform in registration.platforms] == [repr(info)],
+    })
+
+main = bxl_main(
+    impl = _impl,
+    cli_args = {
+        "platform": cli_args.configured_target_label(),
+        "upstream": cli_args.configured_target_label(),
+    },
+)

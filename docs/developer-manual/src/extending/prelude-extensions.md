@@ -329,6 +329,54 @@ Turnkey includes these prelude extensions:
 
 - `typescript/` - TypeScript compiler integration
 - `mdbook/` - Documentation builder
+- `jsonnet/` - Jsonnet rules
+- `solidity/` - Solidity rules
+- `test_caching/` - What a test rule calls to have its results reused
+- `turnkey/platforms/` - turnkey's execution platform (below)
+
+### The execution platform
+
+`prelude//turnkey/platforms:host` is the generated `.buckconfig`'s
+`build.execution_platforms`. It is upstream's `prelude//platforms:default` with
+another executor config, chosen by one buckconfig value,
+`turnkey.build_service`:
+
+| `turnkey.build_service` | Linux host | macOS host |
+|---|---|---|
+| `false` (default) | local only, no remote cache | the same |
+| `true` | remote execution, and local when the service can't run the action; remote cache read and written | local execution; remote cache read and written |
+
+- **Fallback, not racing.** An action runs locally only if remote execution
+  hit an infrastructure error, or if its rule keeps it local (`local_only`,
+  `prefer_local`, as binary links are). An action that ran remotely and failed
+  has failed. The exception is a rule that asks to race the two, with
+  `force_full_hybrid_if_capable`: upstream's native Python binary link does.
+- **The switch is explicit.** `[buck2_re_client]` says where a service is, not
+  that builds use it: the test result cache writes that section too.
+- **The keys don't change.** The platform keeps upstream's label and
+  configuration, because buck2 puts their hash in the output paths of every
+  tool built to run in an action. `remote_execution_properties`, which also
+  enter action keys, are set in one place whatever the switch says. They are
+  empty today. buck2 ignores them with the switch off, so once they aren't,
+  the action digests it reports then will lack them.
+- **Uploads need two settings.** The platform allows them, and
+  `buck2.default_allow_cache_upload`, which the generated `.buckconfig` sets
+  with turnkey's prelude, makes them the default for actions that don't say.
+  With the switch off the platform allows none. An action that says
+  `allow_cache_upload = False` is never uploaded when it ran locally:
+  upstream's rules do so for C and C++ compiles, for genrules that aren't
+  `local_only` or `prefer_local`, for Python binaries and for clippy.
+
+A prelude of the consumer's own (`buck2.prelude.path`) doesn't have the
+target, so it keeps `prelude//platforms:default`. The FUSE composition layout
+(`src/rust/composition/src/layout.rs`) looks for the target in the prelude it
+serves, and does the same.
+
+After changing the platform, compare what buck2 sees with this table:
+
+```bash
+python3 src/cmd/check-execution-platform/__main__.py
+```
 
 ## When to Customize
 

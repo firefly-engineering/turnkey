@@ -1,0 +1,12 @@
+load(":defs.bzl", "build_service_enabled", "execution_platform")
+
+# The host, as upstream's platform describes it. The build service has a Linux
+# executor only, so a macOS host runs its actions itself and shares results
+# through the cache.
+execution_platform(
+    name = "host",
+    base = "prelude//platforms:default",
+    build_service = build_service_enabled(),
+    has_executor = host_info().os.is_linux,
+    visibility = ["PUBLIC"],
+)
