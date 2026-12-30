@@ -447,6 +447,52 @@
             ) "registry laziness: selecting a broken version doesn't fail";
             pkgs.runCommand "registry-laziness-check" { } "touch $out";
 
+          # A Buck2 shell adds a runtime dependency (cxx's lld) at the version
+          # its toolchain.toml declares, else at the default. Checked at
+          # evaluation, through a consumer's flake.
+          checks.runtime-deps-versions =
+            let
+              package = name: pkgs.emptyDirectory // { inherit name; };
+              # The stand-in lld packages the shell gets
+              lldOf =
+                declarationFile: defaultPackage:
+                let
+                  shell =
+                    (flake-parts.lib.evalFlakeModule { inherit inputs; } {
+                      imports = [
+                        inputs.devenv.flakeModule
+                        self.flakeModules.turnkey
+                      ];
+                      systems = [ system ];
+                      perSystem.turnkey.toolchains = {
+                        declarationFiles.default = declarationFile;
+                        wrapNativeTools = false;
+                        buck2.enable = true;
+                        registryExtensions.lld = {
+                          versions = {
+                            default = defaultPackage;
+                            pinned = package "lld-pinned";
+                          };
+                          default = "default";
+                        };
+                      };
+                    }).config.allSystems.${system}.devenv.shells.default;
+                in
+                lib.unique (builtins.filter (lib.hasPrefix "lld") (map lib.getName shell.packages));
+              # A broken default must not fail a shell that pins another
+              pinned = lldOf ./nix/lib/testdata/declares-cxx-pinned-lld.toml (
+                throw "runtime deps: the unselected default lld was evaluated"
+              );
+              undeclared = lldOf ./nix/lib/testdata/declares-cxx.toml (package "lld-default");
+            in
+            assert lib.assertMsg (
+              pinned == [ "lld-pinned" ]
+            ) "runtime deps: a shell pinning lld gets ${toString pinned}, not only the pinned one";
+            assert lib.assertMsg (
+              undeclared == [ "lld-default" ]
+            ) "runtime deps: a shell not declaring lld gets ${toString undeclared}, not the default";
+            pkgs.runCommand "runtime-deps-versions-check" { } "touch $out";
+
           # The files turnkey generates for Buck2, through the pure functions
           # that render them, with a stand-in registry: the toolchains cell
           # (nix/buck2/toolchains-cell.nix), the .buckconfig

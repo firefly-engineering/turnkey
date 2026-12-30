@@ -26,18 +26,10 @@ let
   finalToolchains = toolchainsCellContent.toolchains;
   inherit (toolchainsCellContent) runtimeDeps;
 
-  # Teller lib for registry resolution (injected via flake-parts module)
-  turnkeyLib = turnkeyCfg.tellerLib;
-
-  # Resolve runtime dependencies to actual packages from versioned registry
+  # The runtime dependencies' packages, at their declared versions; one with
+  # no registry entry is skipped
   runtimePackages = builtins.filter (p: p != null) (
-    map (
-      name:
-      let
-        entry = turnkeyCfg.registry.${name} or null;
-      in
-      if entry == null then null else turnkeyLib.resolveTool turnkeyCfg.registry name { }
-    ) runtimeDeps
+    map (name: resolvedRegistry.${name} or null) runtimeDeps
   );
 
   # The languages turnkey manages dependencies for (nix/buck2/languages.nix)
