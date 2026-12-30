@@ -69,6 +69,14 @@ Incremental builds actually running for turnkey repos on GitHub. The **build ser
 
 **Placement.** Remote is the default. `local_only` covers darwin actions (until a darwin executor exists), actions that may run past Cloud Run's 60-minute request cap, actions that need the network, actions that create namespaces themselves (bubblewrap, nested Nix builds, containers in tests: Cloud Run sandboxes are gVisor and refuse them, per [Do Cloud Run sandboxes isolate successive actions, and does the Nix sandbox run on Cloud Run?](https://github.com/firefly-engineering/turnkey/issues/76)), and anything a rule or target marks so. Racing local against remote is off. Fallback to local happens only on infrastructure errors (the service unreachable or timing out), never on an action failure, which would hide a contract violation. An action killed for exhausting the instance's memory or disk is an action failure, not an infrastructure error, although `sandbox do` reports it like one (exit 128, `WaitPID ... EOF`): the executor must classify it, or the client would rerun it locally.
 
+**Uploads.** A locally run result is uploaded, to where "Result sharing" says, unless its action opts out, which overrides the platform. turnkey's prelude patches turn uploads on for C and C++ compiles (cgo's included) and Python binary packaging ([Upstream prelude rules opt out of cache uploads, and the Python binary link races local against remote](https://github.com/firefly-engineering/turnkey/issues/281)). A target's `allow_cache_upload = False` still wins. These still don't upload:
+
+- genrules that are neither `local_only` nor `prefer_local`, which upstream deliberately keeps out of the cache;
+- clippy;
+- C and C++ links and archives, and the stripping and symbol-extraction steps around them, except the `native` Python binary link, which uploads with the rest of its binary;
+- `python_test` packaging;
+- incremental Rust compiles.
+
 **Supersedes** the per-action store-path discovery and the client's submit-and-retry from [How do remote-execution workers get Nix store paths on demand?](https://github.com/firefly-engineering/turnkey/issues/63); its signature-checking fetcher, per-instance cache and non-root sandbox uid still stand.
 
 ## Sandbox-escape risk and trust domains
