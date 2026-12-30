@@ -1,0 +1,67 @@
+go: remove cgo's scratch objects from its output directory.
+
+cmd/cgo compiles probe programs into _cgo_<N>.o files in its -objdir and
+leaves them there. N is a counter its goroutines share, so which probe gets
+which number depends on scheduling. The go_cgo action declares that directory
+as its output with a content-based path, so the path changed from run to run,
+reached the DWARF line table of every binary linking a cgo package, and made
+those binaries differ between two clean builds.
+
+go_wrapper now removes the files after a successful run given -objdir. Nothing
+downstream reads them. checks.go-cgo-scratch holds this.
+
+--- a/go/tools/go_wrapper.go
++++ b/go/tools/go_wrapper.go
+@@ -20,6 +20,7 @@
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
++	"strconv"
+ 	"strings"
+ )
+ 
+@@ -55,6 +56,33 @@
+ 	return nil
+ }
+ 
++// removeCgoScratch removes the objects cmd/cgo compiles to learn about C names
++// and leaves in its -objdir. It numbers them in the order its goroutines reach
++// the C compiler, so their names differ from run to run.
++func removeCgoScratch(args []string) error {
++	for _, arg := range args {
++		dir, ok := strings.CutPrefix(arg, "-objdir=")
++		if !ok {
++			continue
++		}
++		entries, err := os.ReadDir(dir)
++		if err != nil {
++			return err
++		}
++		for _, entry := range entries {
++			stem, isCgo := strings.CutPrefix(entry.Name(), "_cgo_")
++			stem, isObject := strings.CutSuffix(stem, ".o")
++			if _, err := strconv.Atoi(stem); !isCgo || !isObject || err != nil {
++				continue
++			}
++			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
++				return err
++			}
++		}
++	}
++	return nil
++}
++
+ func main() {
+ 	os.Args = loadArgs(os.Args)
+ 	var wrappedBinary = flag.String("go", "", "wrapped go binary")
+@@ -171,6 +199,10 @@
+ 		os.Exit(exitCode)
+ 	}
+ 
++	if err := removeCgoScratch(unknownArgs); err != nil {
++		log.Fatalf("Error removing cgo scratch objects: %s", err)
++	}
++
+ 	if *gnuBuildID {
+ 		out := outputPath(unknownArgs)
+ 		if out == "" {

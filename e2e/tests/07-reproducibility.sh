@@ -141,6 +141,17 @@ run_in_devshell_script << 'PHASE2'
   tk build //:hello-go //rust_lib:greeting //python_app:hello-python
 PHASE2
 
+# cgo numbers its scratch objects in scheduling order, so two builds can agree
+# by luck: their presence is what gives away an irreproducible cgo step
+# (hello-go links net, a cgo package on Linux)
+step "Checking that cgo left no scratch objects in buck-out"
+cgo_scratch=$(timeout 30 find buck-out -name "_cgo_[0-9]*.o")
+if [[ -n "$cgo_scratch" ]]; then
+  echo "ERROR: cgo scratch objects in buck-out:" >&2
+  echo "$cgo_scratch" >&2
+  exit 1
+fi
+
 step "Capturing output hashes (first build)"
 # Find outputs using find with timeout to avoid hangs
 # Go binary is named 'hello-go'
