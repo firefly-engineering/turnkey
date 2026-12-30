@@ -51,7 +51,7 @@ A language workspace narrowed to a subset of its members: the root manifest keep
 _Avoid_: pruned workspace, pruned source (which name how it is made, not what it is)
 
 **Wrapped tool**:
-A language's native tool (`go`, `cargo`, `uv`, named by the language record) that the shell runs through `tw`. When one of its mutating subcommands changes the content of a file its wrapper rule watches, `tw` runs the rule's post-commands and syncs the rule's deps rule; it always exits as the tool did. Change is judged by content, where `tk sync` judges staleness by mtime.
+A language's native tool (`go`, `cargo`, `uv`, named by the language record) that the shell runs through `tw`. When one of its mutating subcommands changes the content of a file its wrapper rule watches, `tw` runs the rule's post-commands and syncs the rule's deps rule; it always exits as the tool did. Change is judged by content, where `tk sync` judges staleness by mtime and by the rule's generator command.
 _Avoid_: shim, tool wrapper (which is the shell script, not the tool)
 
 ### Deps cells
