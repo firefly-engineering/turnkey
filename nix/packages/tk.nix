@@ -47,7 +47,7 @@ let
 in
 pkgs.rustPlatform.buildRustPackage {
   pname = "tk";
-  version = "0.1.0";
+  inherit ((lib.importTOML (root + "/src/cmd/tk/Cargo.toml")).package) version;
 
   inherit (projection) src;
 

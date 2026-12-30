@@ -190,6 +190,7 @@ Flags must come before the subcommand:
 | `--dry-run`, `-n` | Show what would be synced without doing it |
 | `--quiet`, `-q` | Suppress non-error output |
 | `--help`, `-h` | Show help |
+| `--version`, `-V` | Print tk's own version (`buck2 --version` prints Buck2's) |
 
 **Examples:**
 ```bash

@@ -114,6 +114,10 @@ fn run(args: &[String], env: &Env) -> i32 {
             print_help();
             return 0;
         }
+        Parsed::Version => {
+            let _ = writeln!(std::io::stdout(), "tk {}", env!("CARGO_PKG_VERSION"));
+            return 0;
+        }
         Parsed::Rest(rest) => rest,
     };
     let Some((subcommand, rest)) = args.split_first() else {
