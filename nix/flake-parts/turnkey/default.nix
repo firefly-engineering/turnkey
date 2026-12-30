@@ -23,6 +23,7 @@ let
   # turnkey's own flake lib. perSystem rebinds `turnkeyLib` to the teller lib,
   # so the pinned buck2 release is resolved through this name.
   turnkeyFlakeLib = turnkeyLib;
+  registryType = import ../../lib/registry-type.nix { inherit lib; };
 in
 {
   options.perSystem = mkPerSystemOption (
@@ -57,7 +58,7 @@ in
         };
 
         registry = mkOption {
-          type = types.lazyAttrsOf types.anything;
+          type = registryType;
           default = { };
           defaultText = "Default versioned registry from nix/registry";
           description = ''
@@ -68,7 +69,7 @@ in
         };
 
         registryExtensions = mkOption {
-          type = types.lazyAttrsOf types.anything;
+          type = registryType;
           default = { };
           example = lib.literalExpression ''
             {
@@ -99,7 +100,7 @@ in
         };
 
         tellerRegistry = mkOption {
-          type = types.lazyAttrsOf types.anything;
+          type = registryType;
           default = turnkeyLib.defaultTellerRegistry system;
           defaultText = lib.literalExpression "inputs.turnkey.lib.defaultTellerRegistry system";
           description = ''
