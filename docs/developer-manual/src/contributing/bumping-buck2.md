@@ -142,6 +142,7 @@ Run what `.github/workflows/ci.yaml`, `docs.yaml` and `cachix.yaml` run:
 
 ```bash
 nix flake check --no-build --impure --all-systems
+nix flake check --impure   # builds this system's checks; CI does so on x86_64-linux
 nix build --no-link .#turnkey-prelude .#tk .#godeps-gen .#rustdeps-gen .#pydeps-gen .#jsdeps-gen
 nix develop .#docs --impure -c bash -c 'for b in landing user-manual developer-manual; do mdbook build docs/$b --dest-dir $(mktemp -d); done'
 nix build --no-link --impure --expr '
