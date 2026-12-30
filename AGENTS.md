@@ -50,7 +50,7 @@ This document provides comprehensive guidance for AI assistants working on the T
 ### `flake.nix`
 **Primary flake configuration**
 - Exposes `flakeModules.turnkey` (flake-parts), the one entry point; it configures the devenv module (`nix/devenv/turnkey/`) for each shell
-- Supports 4 systems: x86_64-linux, aarch64-linux, x86_64-darwin, aarch64-darwin
+- Supports 3 systems: x86_64-linux, aarch64-linux, aarch64-darwin
 - Demonstrates self-usage with local `toolchain.toml`
 - Inputs: see the `inputs` block of `flake.nix` (nixpkgs, flake-parts, devenv, teller, toolbox, nix-pins, …)
 
@@ -577,7 +577,6 @@ Then test that everything still works.
 
 - `x86_64-linux`
 - `aarch64-linux`
-- `x86_64-darwin` (macOS on Intel)
 - `aarch64-darwin` (macOS on Apple Silicon)
 
 When adding functionality, ensure it works across all platforms.
@@ -623,7 +622,7 @@ When uncertain about how to proceed:
 
 1. **Does this change maintain the layered architecture?**
 2. **Is this the right module to modify?** (flake-parts vs devenv vs registry)
-3. **Does this work across all 4 supported systems?**
+3. **Does this work across all 3 supported systems?**
 4. **Is the documentation quality consistent with existing docs?**
 5. **Does the self-usage in flake.nix still work?**
 6. **Is this change simple enough, or am I over-engineering?**

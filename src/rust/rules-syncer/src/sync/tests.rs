@@ -8,8 +8,8 @@ use project_sync::config::{ConditionsConfig, Language as LanguageConfig};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// turnkey's default platforms
-fn default_platforms() -> Vec<Platform> {
+/// Linux and macOS, on x86_64 and arm64 each
+fn test_platforms() -> Vec<Platform> {
     [
         ("linux", "x86_64"),
         ("linux", "arm64"),
@@ -580,7 +580,7 @@ const FAKE_LIB: &str = r#"fake_library(
 #[test]
 fn sync_file_writes_platform_conditional_deps() {
     let lang = Rc::new(FakeLanguage::default());
-    let (result, out) = sync_fake(&lang, default_platforms(), FAKE_LIB);
+    let (result, out) = sync_fake(&lang, test_platforms(), FAKE_LIB);
     assert_eq!(
         out,
         r#"fake_library(
@@ -599,7 +599,7 @@ fn sync_file_writes_platform_conditional_deps() {
     assert!(result.updated);
     assert_eq!(lang.requests.borrow().len(), 2, "resolved once per OS");
 
-    let (result, again) = sync_fake(&Rc::default(), default_platforms(), &out);
+    let (result, again) = sync_fake(&Rc::default(), test_platforms(), &out);
     assert!(!result.updated && again == out && result.changes.is_empty());
 }
 
@@ -608,7 +608,7 @@ fn sync_file_writes_platform_conditional_deps() {
 #[test]
 fn sync_file_is_deterministic() {
     let outputs: Vec<String> = (0..4)
-        .map(|_| sync_fake(&Rc::default(), default_platforms(), FAKE_LIB).1)
+        .map(|_| sync_fake(&Rc::default(), test_platforms(), FAKE_LIB).1)
         .collect();
     for out in &outputs[1..] {
         assert_eq!(out, &outputs[0]);
@@ -633,7 +633,7 @@ fn sync_file_passes_variants() {
     let lang = Rc::new(FakeLanguage::default());
     let (_, out) = sync_fake(
         &lang,
-        default_platforms(),
+        test_platforms(),
         r#"fake_library(
     name = "lib",
     features = ["a"] + select({
@@ -735,7 +735,7 @@ fn sync_file_keeps_equivalent_label() {
 fn sync_file_unreadable_variant() {
     let (result, _) = sync_fake(
         &Rc::default(),
-        default_platforms(),
+        test_platforms(),
         r#"fake_library(
     name = "lib",
     features = select({"//my:setting": ["a"]}),
@@ -783,7 +783,7 @@ inotify = "0.11"
             ),
         ],
     );
-    let s = syncer(&root, default_platforms(), false);
+    let s = syncer(&root, test_platforms(), false);
     let rules_path = format!("{root}/crates/watch/rules.star");
     let result = s.sync_file(&rules_path).unwrap();
     assert!(result.errors.is_empty(), "sync errors: {:?}", result.errors);
@@ -860,7 +860,7 @@ rust_library(
             ),
         ],
     );
-    let s = syncer(&root, default_platforms(), false);
+    let s = syncer(&root, test_platforms(), false);
     let rules_path = format!("{root}/crates/comp/rules.star");
     let result = s.sync_file(&rules_path).unwrap();
     assert!(result.errors.is_empty(), "sync errors: {:?}", result.errors);
@@ -983,7 +983,7 @@ python_library(
     let s = Syncer::new(Config {
         project_root: root.clone(),
         force: true,
-        sync: Some(test_sync(default_platforms())),
+        sync: Some(test_sync(test_platforms())),
         launcher: path_launcher(),
         cwd: "/".to_string(),
         ..Config::default()
@@ -1383,7 +1383,7 @@ func main() { fmt.Println(lib.Hello(), cpu.X86) }
 fn go_conditional_fixture() -> (tempfile::TempDir, String) {
     let (dir, root) = temp_dir();
     let mut platforms = String::new();
-    for p in default_platforms() {
+    for p in test_platforms() {
         platforms += &format!(
             "\n[[conditions.platforms]]\nos = \"{}\"\ncpu = \"{}\"\n",
             p.os, p.cpu

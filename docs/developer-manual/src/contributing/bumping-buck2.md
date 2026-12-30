@@ -141,7 +141,7 @@ ps -p <pid> -o args=
 Run what `.github/workflows/ci.yaml`, `docs.yaml` and `cachix.yaml` run:
 
 ```bash
-nix flake check --no-build --impure
+nix flake check --no-build --impure --all-systems
 nix build --no-link .#turnkey-prelude .#tk .#godeps-gen .#rustdeps-gen .#pydeps-gen .#jsdeps-gen
 nix develop .#docs --impure -c bash -c 'for b in landing user-manual developer-manual; do mdbook build docs/$b --dest-dir $(mktemp -d); done'
 nix build --no-link --impure --expr '

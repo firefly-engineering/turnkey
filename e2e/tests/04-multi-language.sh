@@ -54,7 +54,7 @@ cat > flake.nix << EOF
         inputs.turnkey.flakeModules.turnkey
       ];
 
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
 
       perSystem = { pkgs, config, ... }: {
         turnkey.toolchains = {

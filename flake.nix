@@ -178,7 +178,6 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
 
@@ -696,14 +695,10 @@
                   }
                   {
                     os = "macos";
-                    cpu = "x86_64";
-                  }
-                  {
-                    os = "macos";
                     cpu = "arm64";
                   }
                 ]
-            ) "sync.toml: [conditions] doesn't list buck2.platforms' default four platforms in Buck2's names";
+            ) "sync.toml: [conditions] doesn't list buck2.platforms' default three platforms in Buck2's names";
             assert lib.assertMsg (
               lib.hasInfix ''name = "macos-arm64"'' platformSettings
               && lib.hasInfix ''"prelude//cpu/constraints:cpu[arm64]"'' platformSettings

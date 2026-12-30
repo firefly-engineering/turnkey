@@ -122,7 +122,7 @@ For reusable toolchain collections, create a registry flake:
   outputs = { nixpkgs, turnkey, ... }:
     let
       forAllSystems = f: nixpkgs.lib.genAttrs
-        [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
+        [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ]
         (system: f system);
     in {
       overlays.default = forAllSystems (system:

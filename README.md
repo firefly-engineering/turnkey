@@ -60,7 +60,7 @@ and point turnkey at your `toolchain.toml`:
         inputs.turnkey.flakeModules.turnkey
       ];
 
-      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+      systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
 
       perSystem = { ... }: {
         turnkey.toolchains = {
