@@ -82,7 +82,8 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     needs: [lint, build-prelude, build-tools]
-    if: always()
+    # !cancelled(), not always(): a superseded run must not report a failure. A run cancelled by hand also skips this, which would count as passing if the check became required.
+    if: ${{ !cancelled() }}
     steps:
       - name: Check required jobs
         run: |
