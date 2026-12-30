@@ -24,8 +24,10 @@ jobs:
       - name: Setup Nix
         uses: ./.github/actions/setup-nix
 
-      - name: Check flake syntax
-        run: nix flake check --no-build --impure
+      # Every system in the flake's `systems`, not only the runner's: a
+      # nixpkgs update can drop one
+      - name: Check that the flake evaluates on every system
+        run: nix flake check --no-build --impure --all-systems
 
       # --no-build evaluates checks without running them
       - name: Check Nix formatting

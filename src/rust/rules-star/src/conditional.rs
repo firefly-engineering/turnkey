@@ -203,7 +203,7 @@ mod tests {
     use conditions::conditional::labels_value;
     use conditions::{CPU, OS, OnOff, Platform, SET};
 
-    /// turnkey's default platforms
+    /// Linux and macOS, on x86_64 and arm64 each
     fn platforms() -> Vec<Platform> {
         [
             ("linux", "x86_64"),

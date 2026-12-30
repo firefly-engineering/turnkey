@@ -5,7 +5,6 @@ schema_version = 2
 platforms = [
     "linux-x86_64",
     "linux-arm64",
-    "macos-x86_64",
     "macos-arm64",
 ]
 manifests = [
@@ -351,7 +350,7 @@ dependencies = [
     { package = "arrayvec@0.7.8" },
     { package = "cfg-if@1.0.4" },
     { package = "constant_time_eq@0.4.2" },
-    { package = "cpufeatures@0.3.1", platforms = ["linux-x86_64", "macos-x86_64"] },
+    { package = "cpufeatures@0.3.1", platforms = ["linux-x86_64"] },
     { package = "digest@0.11.3" },
     { package = "rayon-core@1.13.0" },
 ]
@@ -724,7 +723,7 @@ name = "ctrlc"
 version = "3.5.2"
 hash = "sha256-YtVb+XBxc9CMRg1ANGlQWM/dWkZVr6nNZKQ1Q0ICilU="
 dependencies = [
-    { package = "dispatch2@0.3.0", platforms = ["macos-arm64", "macos-x86_64"] },
+    { package = "dispatch2@0.3.0", platforms = ["macos-arm64"] },
     { package = "nix@0.31.4" },
 ]
 
@@ -1368,7 +1367,7 @@ features = [
 dependencies = [
     { package = "hash32@0.2.1" },
     { package = "serde@1.0.228" },
-    { package = "spin@0.9.9", platforms = ["linux-x86_64", "macos-x86_64"] },
+    { package = "spin@0.9.9", platforms = ["linux-x86_64"] },
     { package = "stable_deref_trait@1.2.1" },
 ]
 
@@ -1520,7 +1519,7 @@ features = [
     { name = "fallback" },
 ]
 dependencies = [
-    { package = "core-foundation-sys@0.8.7", platforms = ["macos-arm64", "macos-x86_64"] },
+    { package = "core-foundation-sys@0.8.7", platforms = ["macos-arm64"] },
 ]
 
 [deps."icu_collections@2.1.1"]
@@ -2071,8 +2070,8 @@ features = [
     { name = "macos_fsevent" },
 ]
 dependencies = [
-    { package = "bitflags@2.13.2", platforms = ["macos-arm64", "macos-x86_64"] },
-    { package = "fsevent-sys@4.1.0", platforms = ["macos-arm64", "macos-x86_64"] },
+    { package = "bitflags@2.13.2", platforms = ["macos-arm64"] },
+    { package = "fsevent-sys@4.1.0", platforms = ["macos-arm64"] },
     { package = "inotify@0.11.0", platforms = ["linux-arm64", "linux-x86_64"] },
     { package = "libc@0.2.192" },
     { package = "log@0.4.35" },
@@ -2657,8 +2656,8 @@ features = [
 ]
 dependencies = [
     { package = "bitflags@2.13.2" },
-    { package = "errno@0.3.14", rename = "libc_errno", platforms = ["macos-arm64", "macos-x86_64"] },
-    { package = "libc@0.2.192", platforms = ["macos-arm64", "macos-x86_64"] },
+    { package = "errno@0.3.14", rename = "libc_errno", platforms = ["macos-arm64"] },
+    { package = "libc@0.2.192", platforms = ["macos-arm64"] },
     { package = "linux-raw-sys@0.11.0", platforms = ["linux-arm64", "linux-x86_64"] },
 ]
 
@@ -2669,7 +2668,7 @@ hash = "sha256-eOz2NFwK/xb8jXU7lNB26Ma4P+fkZv/iJy67anNremQ="
 dependencies = [
     { package = "openssl-probe@0.2.1", platforms = ["linux-arm64", "linux-x86_64"] },
     { package = "rustls-pki-types@1.14.0", rename = "pki_types" },
-    { package = "security-framework@3.7.0", platforms = ["macos-arm64", "macos-x86_64"] },
+    { package = "security-framework@3.7.0", platforms = ["macos-arm64"] },
 ]
 
 [deps."rustls-pki-types@1.14.0"]

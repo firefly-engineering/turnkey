@@ -192,7 +192,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    /// buckgen's configuration for turnkey's default platforms
+    /// buckgen's configuration for Linux and macOS, on x86_64 and arm64 each
     fn test_config() -> Config {
         Config {
             buck: BuckConfig {

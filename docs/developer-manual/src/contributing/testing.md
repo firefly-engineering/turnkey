@@ -56,6 +56,13 @@ Validates:
 - Package builds
 - Template validity
 
+This covers only your own system. CI evaluates every supported one, without
+building:
+
+```bash
+nix flake check --no-build --impure --all-systems
+```
+
 ### Derivation Builds
 
 ```bash

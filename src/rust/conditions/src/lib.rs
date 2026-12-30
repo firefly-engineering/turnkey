@@ -555,7 +555,7 @@ fn same_set(a: &[String], b: &[String]) -> bool {
 mod tests {
     use super::*;
 
-    /// turnkey's default platforms
+    /// Linux and macOS, on x86_64 and arm64 each
     fn platforms() -> Vec<Platform> {
         [
             ("linux", "x86_64"),

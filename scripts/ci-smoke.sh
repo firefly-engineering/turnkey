@@ -107,7 +107,7 @@ tier1() {
     local failed=0
 
     run_cmd "Nix flake check (syntax only)" \
-        nix flake check --no-build --impure || ((failed++))
+        nix flake check --no-build --impure --all-systems || ((failed++))
 
     # Pre-commit hooks (if available)
     if command -v pre-commit &> /dev/null; then
