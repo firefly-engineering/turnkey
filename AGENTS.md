@@ -431,7 +431,7 @@ How other projects use Turnkey:
 ## Testing
 
 ### Current State
-CI runs `.github/workflows/ci.yaml` (flake check, nix-format check, package builds). Locally, run `direnv exec . tk test //...`. See `docs/developer-manual/src/contributing/testing.md`.
+CI runs `.github/workflows/ci.yaml` (flake evaluation on every system, every x86_64-linux flake check, package builds). Locally, run `direnv exec . tk test //...`. See `docs/developer-manual/src/contributing/testing.md`.
 
 ### Manual Testing
 

@@ -56,8 +56,8 @@ Validates:
 - Package builds
 - Template validity
 
-This covers only your own system. CI evaluates every supported one, without
-building:
+This covers only your own system. CI builds every x86_64-linux check, and
+evaluates every supported system without building:
 
 ```bash
 nix flake check --no-build --impure --all-systems

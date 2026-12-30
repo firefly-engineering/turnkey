@@ -29,13 +29,24 @@ jobs:
       - name: Check that the flake evaluates on every system
         run: nix flake check --no-build --impure --all-systems
 
-      # --no-build evaluates checks without running them
-      - name: Check Nix formatting
-        run: nix build .#checks.x86_64-linux.nix-format --no-link
-
   # ===========================================================================
   # Tier 2: Build Verification (~90s)
   # ===========================================================================
+  # Lint only evaluates the checks, and some assert in their build script.
+  # This builds every check of the runner's system.
+  checks:
+    name: Flake Checks
+    runs-on: ubuntu-latest
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Nix
+        uses: ./.github/actions/setup-nix
+
+      - name: Build every flake check
+        run: nix flake check --impure --print-build-logs
+
   build-prelude:
     name: Build Prelude
     runs-on: ubuntu-latest
@@ -48,9 +59,6 @@ jobs:
 
       - name: Build turnkey-prelude
         run: nix build .#turnkey-prelude --no-link
-
-      - name: Check the cgo step leaves no scratch objects
-        run: nix build .#checks.x86_64-linux.go-cgo-scratch --no-link
 
   build-tools:
     name: Build Tools
@@ -83,7 +91,7 @@ jobs:
   ci-success:
     name: CI Success
     runs-on: ubuntu-latest
-    needs: [lint, build-prelude, build-tools]
+    needs: [lint, checks, build-prelude, build-tools]
     # !cancelled(), not always(): a superseded run must not report a failure. A run cancelled by hand also skips this, which would count as passing if the check became required.
     if: ${{ !cancelled() }}
     steps:
@@ -97,6 +105,7 @@ jobs:
           failed=false
 
           check_result "${{ needs.lint.result }}" || failed=true
+          check_result "${{ needs.checks.result }}" || failed=true
           check_result "${{ needs.build-prelude.result }}" || failed=true
           check_result "${{ needs.build-tools.result }}" || failed=true
 
