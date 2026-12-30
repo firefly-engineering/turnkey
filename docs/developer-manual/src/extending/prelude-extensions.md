@@ -349,8 +349,7 @@ another executor config, chosen by one buckconfig value,
 - **Fallback, not racing.** An action runs locally only if remote execution
   hit an infrastructure error, or if its rule keeps it local (`local_only`,
   `prefer_local`, as binary links are). An action that ran remotely and failed
-  has failed. The exception is a rule that asks to race the two, with
-  `force_full_hybrid_if_capable`: upstream's native Python binary link does.
+  has failed.
 - **The switch is explicit.** `[buck2_re_client]` says where a service is, not
   that builds use it: the test result cache writes that section too.
 - **The output paths don't change.** The platform keeps upstream's label and
