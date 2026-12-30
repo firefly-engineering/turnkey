@@ -329,6 +329,97 @@
               } use a buck2 other than the pinned one";
             pkgs.runCommand "toolchain-declaration-check" { } "touch $out";
 
+          # A registry entry's versions are evaluated only when selected: a
+          # broken one, from teller, toolbox or registryExtensions, must not
+          # fail a shell that selects another. Checked at evaluation, through
+          # a consumer's flake and both modules' options.
+          checks.registry-laziness =
+            let
+              broken = throw "registry laziness: an unselected version was evaluated";
+              package = name: pkgs.emptyDirectory // { inherit name; };
+              consumerShell =
+                toolchains:
+                (flake-parts.lib.evalFlakeModule { inherit inputs; } {
+                  imports = [
+                    inputs.devenv.flakeModule
+                    self.flakeModules.turnkey
+                  ];
+                  systems = [ system ];
+                  perSystem.turnkey.toolchains = toolchains // {
+                    declarationFiles.default = ./nix/lib/testdata/declares-go.toml;
+                    wrapNativeTools = false;
+                  };
+                }).config.allSystems.${system}.devenv.shells.default;
+              # Which of the check's stand-in packages the shell gets
+              resolved =
+                shell:
+                builtins.filter (
+                  name:
+                  builtins.elem name [
+                    "added"
+                    "flat"
+                    "good"
+                  ]
+                ) (map lib.getName shell.packages);
+              entry = {
+                versions = {
+                  inherit broken;
+                  good = package "good";
+                };
+                default = "good";
+              };
+
+              overridden = consumerShell { registry.go = entry; };
+              flat = consumerShell { registry.go = package "flat"; };
+              base = {
+                go = entry;
+              };
+              extended = consumerShell {
+                tellerRegistry = base;
+                registryExtensions.go = {
+                  versions.added = package "added";
+                  default = "added";
+                };
+              };
+              added = consumerShell {
+                tellerRegistry = base;
+                registryExtensions.go.versions.added = package "added";
+              };
+              # A false condition leaves the base entry's field alone
+              unchanged = consumerShell {
+                tellerRegistry = base;
+                registryExtensions.go = {
+                  versions = lib.mkIf false { added = package "added"; };
+                  default = lib.mkIf false "added";
+                };
+              };
+            in
+            assert lib.assertMsg (
+              resolved overridden == [ "good" ]
+            ) "registry laziness: an entry in registry doesn't resolve to its default";
+            assert lib.assertMsg (
+              resolved flat == [ "flat" ]
+            ) "registry laziness: a flat package in registry doesn't resolve";
+            assert lib.assertMsg (
+              resolved extended == [ "added" ]
+            ) "registry laziness: registryExtensions doesn't override the default";
+            assert lib.assertMsg (
+              resolved added == [ "good" ]
+              &&
+                builtins.attrNames added.turnkey.registry.go.versions == [
+                  "added"
+                  "broken"
+                  "good"
+                ]
+            ) "registry laziness: registryExtensions doesn't add versions";
+            assert lib.assertMsg (
+              resolved unchanged == [ "good" ]
+            ) "registry laziness: a false mkIf in registryExtensions changes the entry";
+            assert lib.assertMsg (
+              !(builtins.tryEval overridden.turnkey.registry.go.versions.broken).success
+            ) "registry laziness: selecting a broken version doesn't fail";
+            pkgs.runCommand "registry-laziness-check" { } "touch $out";
+
           # The files turnkey generates for Buck2, through the pure functions
           # that render them, with a stand-in registry: the toolchains cell
           # (nix/buck2/toolchains-cell.nix), the .buckconfig

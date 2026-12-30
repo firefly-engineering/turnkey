@@ -13,6 +13,8 @@ let
 
   # Teller lib for registry resolution (injected via flake-parts module)
   turnkeyLib = cfg.tellerLib;
+
+  registryType = import ../../lib/registry-type.nix { inherit lib; };
 in
 {
   # Import the Buck2 generation sub-module and its pre-commit hooks
@@ -34,7 +36,7 @@ in
     };
 
     registry = lib.mkOption {
-      type = lib.types.lazyAttrsOf lib.types.anything;
+      type = registryType;
       default = { };
       description = ''
         Versioned registry mapping toolchain names to version sets.
