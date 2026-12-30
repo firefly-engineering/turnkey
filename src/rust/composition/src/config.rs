@@ -1,6 +1,8 @@
 //! Configuration types for composition backends
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 /// Configuration for a composition backend
 #[derive(Debug, Clone)]
@@ -165,6 +167,28 @@ impl CompositionConfig {
             symlink: false,
         });
         self
+    }
+
+    /// Mount a `buck-out` kept under `cache_dir`, unless one is configured
+    /// already. The view is read-only but for its output mounts, and buck2
+    /// writes to `buck-out` at its root. Each mount point has its own
+    /// directory, which stays the same across daemon restarts as long as the
+    /// mount point is absolute.
+    pub fn with_default_buck_out(self, cache_dir: &Path) -> Self {
+        if self.output_mounts.iter().any(|o| o.mount_as == "buck-out") {
+            return self;
+        }
+        // However the path is spelled, as with a trailing slash
+        let mount_point = self.mount_point.components().collect::<PathBuf>();
+        let digest = Sha256::digest(mount_point.as_os_str().as_encoded_bytes());
+        let hash: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        // The mount point's name is only for whoever looks in the cache
+        let name = mount_point.file_name().unwrap_or_default();
+        let real_path = cache_dir
+            .join("turnkey/composed")
+            .join(format!("{}-{hash}", name.to_string_lossy()))
+            .join("buck-out");
+        self.with_output_mount("buck-out", real_path)
     }
 
     /// Set the layout type
@@ -358,6 +382,59 @@ mod tests {
             .with_write_once_cell("rustdeps")
             .with_excludes(vec![".turnkey/".to_string()]);
         assert!(config.validate().unwrap_err().contains("rustdeps"));
+    }
+
+    /// Where the output mounted as `name` is kept
+    fn outputs<'a>(config: &'a CompositionConfig, name: &str) -> Vec<&'a Path> {
+        config
+            .output_mounts
+            .iter()
+            .filter(|o| o.mount_as == name)
+            .map(|o| o.real_path.as_path())
+            .collect()
+    }
+
+    fn default_buck_out(mount_point: &str) -> PathBuf {
+        let config = CompositionConfig::new(mount_point, "/home/user/repo")
+            .with_default_buck_out(Path::new("/home/user/.cache"));
+        let [buck_out] = outputs(&config, "buck-out")[..] else {
+            panic!("expected one buck-out: {:?}", config.output_mounts);
+        };
+        buck_out.to_path_buf()
+    }
+
+    #[test]
+    fn test_default_buck_out_is_in_the_cache_directory() {
+        let buck_out = default_buck_out("/firefly/turnkey");
+        assert!(
+            buck_out.starts_with("/home/user/.cache/turnkey/composed"),
+            "{buck_out:?}"
+        );
+        // The same for every daemon that mounts there
+        assert_eq!(buck_out, default_buck_out("/firefly/turnkey/"));
+        // Which directory it is must not change from one release to the next
+        assert!(
+            buck_out.ends_with("turnkey-d33e86c69c3dbd10/buck-out"),
+            "{buck_out:?}"
+        );
+    }
+
+    #[test]
+    fn test_default_buck_out_differs_between_mount_points() {
+        assert_ne!(
+            default_buck_out("/firefly/a"),
+            default_buck_out("/firefly/b")
+        );
+        // Even with the same last component
+        assert_ne!(default_buck_out("/firefly/a"), default_buck_out("/other/a"));
+    }
+
+    #[test]
+    fn test_explicit_buck_out_wins_over_the_default() {
+        let config = CompositionConfig::new("/firefly/turnkey", "/home/user/repo")
+            .with_output_mount("buck-out", "/tmp/buck-out")
+            .with_default_buck_out(Path::new("/home/user/.cache"));
+        assert_eq!(outputs(&config, "buck-out"), [Path::new("/tmp/buck-out")]);
     }
 
     #[test]

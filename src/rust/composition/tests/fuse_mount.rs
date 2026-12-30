@@ -177,6 +177,33 @@ fn output_mounts_map_to_their_directories() {
     assert_eq!(fs::read_to_string(m.path("buck-out/c")).unwrap(), "c");
 }
 
+/// As `serve` configures a view: no output of its own
+#[test]
+fn the_default_buck_out_is_writable() {
+    let Some(m) = Mounted::new(|mut config| {
+        config.output_mounts.clear();
+        let cache = config.repo_root.with_file_name("cache");
+        config.with_default_buck_out(&cache)
+    }) else {
+        return;
+    };
+
+    fs::write(m.path("buck-out/a"), "a").unwrap();
+    fs::rename(m.path("buck-out/a"), m.path("buck-out/b")).unwrap();
+    assert_eq!(fs::read_to_string(m.path("buck-out/b")).unwrap(), "a");
+
+    // It is in the cache directory, not in the repository
+    let [mount_dir] = &names(&m.real("cache/turnkey/composed"))[..] else {
+        panic!("expected one directory in the cache");
+    };
+    let real = m.real(&format!("cache/turnkey/composed/{mount_dir}/buck-out/b"));
+    assert_eq!(fs::read_to_string(real).unwrap(), "a");
+    assert!(!m.real("repo/buck-out").exists());
+
+    fs::remove_file(m.path("buck-out/b")).unwrap();
+    assert!(names(&m.path("buck-out")).is_empty());
+}
+
 #[test]
 fn files_are_created_and_written() {
     let Some(m) = Mounted::new(|config| config) else {
