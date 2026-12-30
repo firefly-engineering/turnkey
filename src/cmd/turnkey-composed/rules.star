@@ -7,7 +7,11 @@ rust_binary(
     edition = "2024",
     linker_flags = select({
         "config//os:linux": [],
-        "config//os:macos": ["-L/usr/local/lib"],
+        "config//os:macos": [
+            "-L/usr/local/lib",
+            # libfuse3's install name is @rpath/libfuse3.4.dylib
+            "-Wl,-rpath,/usr/local/lib",
+        ],
     }),
     deps = [
         "//src/rust/composition:composition-full",

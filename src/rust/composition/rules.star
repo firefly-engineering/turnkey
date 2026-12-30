@@ -96,6 +96,8 @@ rust_test(
         "config//os:macos": [
             "-L/usr/local/lib",
             "-lfuse3",
+            # libfuse3's install name is @rpath/libfuse3.4.dylib
+            "-Wl,-rpath,/usr/local/lib",
         ],
     }),
     deps = [
