@@ -493,6 +493,67 @@
             ) "runtime deps: a shell not declaring lld gets ${toString undeclared}, not the default";
             pkgs.runCommand "runtime-deps-versions-check" { } "touch $out";
 
+          # use_turnkey runs `tk sync` and `tk materialize` with the tk its
+          # shell's toolchain.toml declares, else the default, with Buck2 on
+          # and off. Checked at evaluation, through a consumer's flake.
+          checks.direnv-lib-tk-version =
+            let
+              tk = version: pkgs.writeTextDir "bin/tk" version;
+              # Whether the direnv library of a shell runs `expected` as tk
+              runs =
+                expected: declarationFile: defaultTk: buck2:
+                let
+                  shell =
+                    (flake-parts.lib.evalFlakeModule { inherit inputs; } {
+                      imports = [
+                        inputs.devenv.flakeModule
+                        self.flakeModules.turnkey
+                      ];
+                      systems = [ system ];
+                      perSystem.turnkey.toolchains = {
+                        declarationFiles.default = declarationFile;
+                        wrapNativeTools = false;
+                        buck2.enable = buck2;
+                        # A deps cell, for the library to materialize
+                        buck2.go.depsFile = ./go-deps.toml;
+                        registryExtensions.tk = {
+                          versions = {
+                            default = defaultTk;
+                            pinned = tk "pinned";
+                          };
+                          default = "default";
+                        };
+                      };
+                    }).config.allSystems.${system}.devenv.shells.default;
+                  inherit
+                    (import ./nix/devenv/turnkey/direnv-lib.nix {
+                      inherit lib pkgs;
+                      config = shell;
+                    })
+                    text
+                    ;
+                  program = builtins.unsafeDiscardStringContext ''"${expected}/bin/tk"'';
+                  has = call: lib.hasInfix "${program} ${call}" text;
+                in
+                # The rest of the shell evaluates too
+                builtins.seq shell.enterShell (
+                  has ''sync "$@"'' && has ''--quiet sync "$@"'' && has "--quiet materialize " == buck2
+                );
+              check =
+                buck2:
+                # A broken default must not fail a shell that pins another
+                assert lib.assertMsg (runs (tk "pinned") ./nix/lib/testdata/declares-pinned-tk.toml
+                  (throw "direnv library tk: the unselected default tk was evaluated")
+                  buck2
+                ) "direnv library tk: a shell pinning tk doesn't run it (Buck2 ${lib.boolToString buck2})";
+                assert lib.assertMsg (runs (tk "default") ./nix/lib/testdata/declares-go.toml (tk "default") buck2)
+                  "direnv library tk: a shell not declaring tk doesn't run the default (Buck2 ${lib.boolToString buck2})";
+                true;
+            in
+            assert check true;
+            assert check false;
+            pkgs.runCommand "direnv-lib-tk-version-check" { } "touch $out";
+
           # The files turnkey generates for Buck2, through the pure functions
           # that render them, with a stand-in registry: the toolchains cell
           # (nix/buck2/toolchains-cell.nix), the .buckconfig
