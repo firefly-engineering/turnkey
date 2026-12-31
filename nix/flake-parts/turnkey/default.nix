@@ -84,7 +84,9 @@ in
           description = ''
             Extend the default registry with additional toolchains.
             Each entry should have: { versions = { "<ver>" = <pkg>; }; default = "<ver>"; }
-            These are merged on top of the default registry.
+            These are merged on top of the default registry: versions are added,
+            and a `default` overrides the registry's. A flat package is a version
+            named "default" and becomes the default.
           '';
         };
 
@@ -205,17 +207,21 @@ in
         default = "default";
       };
 
-      # Normalize a registry entry to versioned format
-      # Handles both flat (buck2 = pkgs.buck2) and versioned ({ versions = ...; default = ...; }) formats
-      normalizeEntry =
-        entry:
-        if entry ? versions && entry ? default then
-          entry # Already versioned
-        else
-          single entry; # Flat package -> convert to versioned
+      # Read an entry as { versions; default; }, either of which a versioned
+      # entry may leave out until it is merged. A flat package
+      # (buck2 = pkgs.buck2) is a version named "default", and the default.
+      expandEntry = entry: if lib.isStringLike entry then single entry else entry;
 
-      # Normalize all entries in a registry to versioned format
-      normalizeRegistry = reg: builtins.mapAttrs (_name: normalizeEntry) reg;
+      # A merged entry must have both
+      completeEntry =
+        name: entry:
+        if entry ? versions && entry ? default then
+          entry
+        else
+          throw "turnkey: registry entry '${name}' needs both `versions` and `default`, or a flat package";
+
+      # Expand all entries of the final registry and check they are complete
+      normalizeRegistry = builtins.mapAttrs (name: entry: completeEntry name (expandEntry entry));
 
       # Merge versioned registries (toolchain level merge, version level merge)
       mergeRegistries =
@@ -224,15 +230,11 @@ in
           mergeToolchain =
             name: ext:
             let
-              existing = base.${name} or null;
+              existing = expandEntry (base.${name} or { });
+              extension = expandEntry ext;
+              versions = (existing.versions or { }) // (extension.versions or { });
             in
-            if existing == null then
-              ext
-            else
-              {
-                versions = (existing.versions or { }) // (ext.versions or { });
-                default = if ext ? default then ext.default else existing.default;
-              };
+            existing // extension // lib.optionalAttrs (versions != { }) { inherit versions; };
         in
         base // (builtins.mapAttrs mergeToolchain extensions);
 
@@ -248,7 +250,8 @@ in
       # Registry merging:
       # 1. Start with default registry (from teller)
       # 2. Merge built-in turnkey tools (tk)
-      # 3. Merge user registryExtensions on top (versions are additive, default overrides)
+      # 3. Merge user registryExtensions on top (versions are additive, default
+      #    overrides; a flat package is a version named "default" and overrides)
       # 4. If registry is explicitly set (non-empty), use that as complete override
       # 5. Normalize all entries to versioned format (handles flat pkgs.foo entries)
       baseRegistry = normalizeRegistry (

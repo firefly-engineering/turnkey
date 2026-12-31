@@ -203,6 +203,12 @@ turnkey.toolchains = {
 };
 ```
 
+Extensions merge over the registry, toolchain by toolchain:
+
+- Versions are added to the existing ones, and a `default` overrides the existing one. Without a `default`, the existing one stays.
+- A flat package (`go = myGo;`) is a version named `default` and becomes the default. The other versions stay, so a version pinned in `toolchain.toml` still resolves.
+- A new toolchain given in the versioned form needs both `versions` and `default`.
+
 ### Via Custom Registry Overlay
 
 For reusable registries, create a flake that exports an overlay:
