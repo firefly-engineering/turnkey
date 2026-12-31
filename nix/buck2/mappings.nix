@@ -165,27 +165,42 @@ in
           registry:
           let
             clang = tool registry "clang";
+            bin = "${clang}/bin";
             # A clang wrapped to use libc++ (nixpkgs' clangUseLLVM) links
             # every clang++ output against it, Go's cgo links included, and
             # finds the library only inside a nixpkgs build. On macOS it is
             # the SDK's.
             libcxx = clang.libcxx or null;
+            # The LLVM the wrapped clang is built from
+            llvm = clang.cc.libllvm or null;
           in
           {
-            compiler = "${clang}/bin/clang";
-            cxx_compiler = "${clang}/bin/clang++";
-            linker = "${clang}/bin/clang++";
-          }
-          // lib.optionalAttrs (libcxx != null && libcxx.stdenv.hostPlatform.isLinux) {
+            compiler = "${bin}/clang";
+            cxx_compiler = "${bin}/clang++";
+            linker = "${bin}/clang++";
+            # The wrapper links its binutils beside the compiler
+            archiver = "${bin}/ar";
+            nm = "${bin}/nm";
+            objcopy = "${bin}/objcopy";
+            objdump = "${bin}/objdump";
+            ranlib = "${bin}/ranlib";
+            strip = "${bin}/strip";
             link_flags = [
+              # Where clang finds the lld that the prelude's -fuse-ld=lld
+              # asks for on Linux, which it otherwise looks up on PATH
+              "-B${tool registry "lld"}/bin"
+            ]
+            ++ lib.optionals (libcxx != null && libcxx.stdenv.hostPlatform.isLinux) [
               "-L${libcxx}/lib"
               "-Wl,-rpath,${libcxx}/lib"
             ];
-          };
+          }
+          // lib.optionalAttrs (llvm != null) { llvm_link = "${llvm}/bin/llvm-link"; };
       }
     ];
     implicitDependencies = [ ];
-    # lld is needed in PATH for Buck2 prelude's -fuse-ld=lld flag on Linux
+    # The toolchain's own links find lld by store path; on PATH it serves a
+    # -fuse-ld=lld from outside it, such as native cargo's
     runtimeDependencies = [ "lld" ];
   };
 

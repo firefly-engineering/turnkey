@@ -556,6 +556,32 @@
                       default_edition = "2021",
                       rustdoc = "/nix/store/stand-in-${entry}/bin/rustdoc",
                   )'' cell.buckFile;
+              # The C++ target runs its tools, and finds lld, by store path.
+              # clang alone carries its LLVM, which llvm-link comes from.
+              cxxCell = toolchainsCell {
+                declaredToolchains.cxx = { };
+                resolvedRegistry = registry // {
+                  clang = registry.clang // {
+                    cc.libllvm.outPath = "/nix/store/stand-in-llvm";
+                  };
+                };
+              };
+              runsCxxByStorePath = lib.hasInfix ''
+                system_cxx_toolchain(
+                    name = "cxx",
+                    visibility = ["PUBLIC"],
+                    archiver = "/nix/store/stand-in-clang/bin/ar",
+                    compiler = "/nix/store/stand-in-clang/bin/clang",
+                    cxx_compiler = "/nix/store/stand-in-clang/bin/clang++",
+                    link_flags = ["-B/nix/store/stand-in-lld/bin"],
+                    linker = "/nix/store/stand-in-clang/bin/clang++",
+                    llvm_link = "/nix/store/stand-in-llvm/bin/llvm-link",
+                    nm = "/nix/store/stand-in-clang/bin/nm",
+                    objcopy = "/nix/store/stand-in-clang/bin/objcopy",
+                    objdump = "/nix/store/stand-in-clang/bin/objdump",
+                    ranlib = "/nix/store/stand-in-clang/bin/ranlib",
+                    strip = "/nix/store/stand-in-clang/bin/strip",
+                )'' cxxCell.buckFile;
               # With the cell package's firstExisting standing in as "the
               # last candidate", the Rust target's clippy-driver is the
               # clippy entry's: it is a candidate after the entry's own
@@ -761,6 +787,8 @@
             assert lib.assertMsg (
               runsRustByStorePath "rust" rustCell && runsRustByStorePath "rust-toolchain" rustToolchainCell
             ) "toolchains cell: a Rust toolchain doesn't run its registry entry's tools by store path";
+            assert lib.assertMsg runsCxxByStorePath
+              "toolchains cell: the C++ toolchain doesn't run its registry entries' tools by store path";
             assert lib.assertMsg
               (lib.hasInfix ''clippy_driver = "/nix/store/stand-in-clippy/bin/clippy-driver"'' clippyFallbackCell.buckFile)
               "toolchains cell: the Rust toolchain's clippy-driver can't come from the clippy registry entry";

@@ -347,9 +347,13 @@ another executor config, chosen by one buckconfig value,
 | `true` | remote execution, and local when the service can't run the action; remote cache read and written | local execution; remote cache read and written |
 
 - **Fallback, not racing.** An action runs locally only if remote execution
-  hit an infrastructure error, or if its rule keeps it local (`local_only`,
-  `prefer_local`, as binary links are). An action that ran remotely and failed
-  has failed.
+  hit an infrastructure error, or if its rule or target keeps it local
+  (`local_only`, `prefer_local`). An action that ran remotely and failed has
+  failed.
+- **Links and archives run remotely too.** Upstream's `system_cxx_toolchain`
+  keeps C and C++ links and archives, and the `rustc` action that links a Rust
+  binary, on the client; a prelude patch leaves them to the platform. A C++
+  target gets a local link with `link_execution_preference = "local"`.
 - **The switch is explicit.** `[buck2_re_client]` says where a service is, not
   that builds use it: the test result cache writes that section too.
 - **The output paths don't change.** The platform keeps upstream's label and
@@ -386,6 +390,14 @@ After changing the platform, compare what buck2 sees with this table:
 
 ```bash
 python3 src/cmd/check-execution-platform/__main__.py
+```
+
+To see where links, archives and strips really run, build a few C++ and Rust
+targets against a throwaway executor on this machine (Linux only). Its sandbox
+has no `PATH`, so it also catches a tool that isn't named by store path:
+
+```bash
+python3 src/cmd/check-remote-links/__main__.py
 ```
 
 ## When to Customize

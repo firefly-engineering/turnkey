@@ -81,6 +81,14 @@ except the platform properties' values, which are this machine's:
 python3 src/cmd/check-execution-platform/__main__.py
 ```
 
+The C++ and Rust rules must still leave links, archives and strips to that
+platform, and run them without `PATH`. This builds them against an executor it
+starts itself, on Linux:
+
+```bash
+python3 src/cmd/check-remote-links/__main__.py
+```
+
 ## 4. Check the protocol and the parity suite
 
 The test runner's protocol code is regenerated from the new `rev`. Protocol
