@@ -1,4 +1,4 @@
-name: Push to Cachix
+name: Push to the binary caches
 
 on:
   push:
@@ -29,7 +29,10 @@ jobs:
           name: firefly-turnkey
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
+      - uses: firefly-engineering/nix-cache/substituter@main
+
       - name: Build and push public packages
+        id: build
         # The set of packages worth caching lives in flake.lib.publicPackages
         # — adding a new entry there flows it into the cache automatically.
         # Project-specific outputs (per-language *-cell derivations and the
@@ -45,4 +48,18 @@ jobs:
                 pkgs = flake.packages.${{ matrix.system }};
               in
               map (n: pkgs.${n}) flake.lib.publicPackages
-            ' | cachix push firefly-turnkey
+            ' > "$RUNNER_TEMP/paths"
+          { echo 'paths<<EOF'; cat "$RUNNER_TEMP/paths"; echo EOF; } >> "$GITHUB_OUTPUT"
+          cachix push firefly-turnkey < "$RUNNER_TEMP/paths"
+
+      # The organisation's own cache keeps what the roots of recent pushes reach, so every push
+      # names the same packages. A failed Cachix push does not skip it, once the build is done.
+      # The secrets are listed in nix-cache's docs/cache.md.
+      - uses: firefly-engineering/nix-cache@main
+        if: ${{ !cancelled() && steps.build.outputs.paths != '' }}
+        with:
+          paths: ${{ steps.build.outputs.paths }}
+          require-paths: "true"
+          access-key-id: ${{ secrets.NIX_CACHE_PUSH_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.NIX_CACHE_PUSH_SECRET_ACCESS_KEY }}
+          signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
