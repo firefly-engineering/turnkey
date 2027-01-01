@@ -5,6 +5,7 @@
 
 """mdbook_book rule implementation for building mdbook documentation."""
 
+load("@prelude//utils:script_shell.bzl", "get_rule_script_shell", "script_shell_attrs")
 load(":providers.bzl", "MdbookBookInfo", "MdbookToolchainInfo")
 
 def _mdbook_book_impl(ctx: AnalysisContext) -> list[Provider]:
@@ -31,9 +32,10 @@ def _mdbook_book_impl(ctx: AnalysisContext) -> list[Provider]:
             "",
         ]
 
+    script_header = get_rule_script_shell(ctx).header
+
     # Build script content
-    script_lines = [
-        "#!/usr/bin/env bash",
+    script_lines = script_header + [
         "set -euo pipefail",
         "",
     ] + path_setup + [
@@ -78,7 +80,7 @@ def _mdbook_book_impl(ctx: AnalysisContext) -> list[Provider]:
 
     ctx.actions.write(
         build_script,
-        "\n".join(script_lines),
+        script_lines,
         is_executable = True,
     )
 
@@ -123,8 +125,7 @@ def _mdbook_book_impl(ctx: AnalysisContext) -> list[Provider]:
 
     if serve_output_dir:
         # Custom output directory configured in toolchain
-        serve_lines = [
-            "#!/usr/bin/env bash",
+        serve_lines = script_header + [
             "set -euo pipefail",
             "",
         ] + path_setup + [
@@ -156,8 +157,7 @@ def _mdbook_book_impl(ctx: AnalysisContext) -> list[Provider]:
         ]
     else:
         # Default behavior: output to book/ in source directory
-        serve_lines = [
-            "#!/usr/bin/env bash",
+        serve_lines = script_header + [
             "set -euo pipefail",
             "",
         ] + path_setup + [
@@ -179,7 +179,7 @@ def _mdbook_book_impl(ctx: AnalysisContext) -> list[Provider]:
 
     ctx.actions.write(
         serve_script,
-        "\n".join(serve_lines),
+        serve_lines,
         is_executable = True,
     )
 
@@ -228,6 +228,6 @@ mdbook_book = rule(
             default = "toolchains//:mdbook",
             providers = [MdbookToolchainInfo],
         ),
-    },
+    } | script_shell_attrs(),
     doc = "Builds an mdbook book from Markdown sources.",
 )

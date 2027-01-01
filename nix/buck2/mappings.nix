@@ -46,6 +46,12 @@ let
       A toolchain can need it without declaring it: go, for example, implicitly depends on python and cxx (clang).
       Add `${name}` to turnkey.toolchains.registryExtensions, or to your registry if you replace it.'');
 
+  # What genrules, the rules' own shell scripts and the prelude's run on
+  scriptShell = registry: {
+    bash = "${tool registry "bash"}/bin/bash";
+    script_path = map (name: "${tool registry name}/bin") (import ./script-tools.nix);
+  };
+
   # Store paths, not the tools from PATH: the Rust version then enters the key
   # of every Rust action, and a toolchain bump changes it.
   rustTools =
@@ -185,15 +191,6 @@ in
             objdump = "${bin}/objdump";
             ranlib = "${bin}/ranlib";
             strip = "${bin}/strip";
-            # What the prelude's own scripts run on (symbol and SONAME
-            # extraction)
-            bash = "${tool registry "bash"}/bin/bash";
-            script_path = map (name: "${tool registry name}/bin") [
-              "coreutils"
-              "gawk"
-              "gnugrep"
-              "gnused"
-            ];
             link_flags = [
               # Where clang finds the lld that the prelude's -fuse-ld=lld
               # asks for on Linux, which it otherwise looks up on PATH
@@ -204,6 +201,8 @@ in
               "-Wl,-rpath,${libcxx}/lib"
             ];
           }
+          # For symbol and SONAME extraction, and the Rust rules' wrappers
+          // scriptShell registry
           // lib.optionalAttrs (llvm != null) { llvm_link = "${llvm}/bin/llvm-link"; };
       }
     ];
@@ -217,7 +216,8 @@ in
   # Always-Included Toolchains
   # ==========================================================================
 
-  # genrule is needed for most Buck2 builds
+  # genrule is needed for most Buck2 builds, and the rules that write shell
+  # scripts (sh_binary, command_alias, TypeScript, ...) read their shell from it
   genrule = {
     skip = false;
     alwaysInclude = true;
@@ -227,6 +227,7 @@ in
         rule = "system_genrule_toolchain";
         load = "@prelude//toolchains:genrule.bzl";
         visibility = [ "PUBLIC" ];
+        dynamicAttrs = scriptShell;
       }
     ];
     implicitDependencies = [ ];

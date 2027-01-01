@@ -26,6 +26,8 @@ A cycle's instances share one output, a directory per member, with their
 links to each other inside it; the target graph stays acyclic.
 """
 
+load("@prelude//utils:script_shell.bzl", "ScriptShell", "get_rule_script_shell", "script_shell_attrs")
+
 def _closure_artifacts(value: Artifact):
     return value
 
@@ -79,8 +81,8 @@ while [ "$#" -gt 0 ]; do
 done
 """
 
-def _layout(out: Artifact) -> cmd_args:
-    return cmd_args("/bin/sh", "-c", _LAYOUT, "npm_layout", out.as_output())
+def _layout(shell: ScriptShell, out: Artifact) -> cmd_args:
+    return cmd_args(shell.cmd, "-c", _LAYOUT, "npm_layout", out.as_output())
 
 def _link_target(out: Artifact, link: str, target: Artifact) -> cmd_args:
     """The relative path a symlink at <out>/<link> takes to reach target,
@@ -103,7 +105,8 @@ def _deps_of(ctx: AnalysisContext, member: str | None = None) -> dict[str, Depen
 def _npm_instance_impl(ctx: AnalysisContext) -> list[Provider]:
     out = ctx.actions.declare_output("i", dir = True, has_content_based_path = False)
     package_path = "node_modules/" + ctx.attrs.package
-    cmd = _layout(out)
+    shell = get_rule_script_shell(ctx, default = ["/bin/sh"])
+    cmd = _layout(shell, out)
     cmd.add("copy", package_path, _files_dir(ctx.attrs.files))
     children = []
     for name, dep in sorted(_deps_of(ctx).items()):
@@ -111,7 +114,7 @@ def _npm_instance_impl(ctx: AnalysisContext) -> list[Provider]:
         link = "node_modules/" + name
         cmd.add("link", link, _link_target(out, link, info.package_dir))
         children.append(info.closure)
-    ctx.actions.run(cmd, category = "npm_instance", identifier = ctx.label.name)
+    ctx.actions.run(cmd, env = shell.env, category = "npm_instance", identifier = ctx.label.name)
     closure = ctx.actions.tset(NpmClosureTSet, value = out, children = children)
     return [
         DefaultInfo(default_output = out),
@@ -135,13 +138,14 @@ npm_instance = rule(
             default = {},
             doc = "The optional dependencies npm installs on the platform, likewise",
         ),
-    },
+    } | script_shell_attrs(),
     doc = "One npm package instance: its package directory, and its dependencies linked beside it.",
 )
 
 def _npm_component_impl(ctx: AnalysisContext) -> list[Provider]:
     out = ctx.actions.declare_output("c", dir = True, has_content_based_path = False)
-    cmd = _layout(out)
+    shell = get_rule_script_shell(ctx, default = ["/bin/sh"])
+    cmd = _layout(shell, out)
     package_paths = {
         member: "{}/node_modules/{}".format(member, package)
         for member, package in ctx.attrs.members.items()
@@ -157,7 +161,7 @@ def _npm_component_impl(ctx: AnalysisContext) -> list[Provider]:
             link = "{}/node_modules/{}".format(member, name)
             cmd.add("link", link, _link_target(out, link, info.package_dir))
             children.append(info.closure)
-    ctx.actions.run(cmd, category = "npm_component", identifier = ctx.label.name)
+    ctx.actions.run(cmd, env = shell.env, category = "npm_component", identifier = ctx.label.name)
     closure = ctx.actions.tset(NpmClosureTSet, value = out, children = children)
     return [
         DefaultInfo(default_output = out),
@@ -194,7 +198,7 @@ npm_component = rule(
             default = {},
             doc = "Each member's optional dependencies npm installs on the platform, likewise",
         ),
-    },
+    } | script_shell_attrs(),
     doc = "A dependency cycle's instances, laid out together in one output.",
 )
 

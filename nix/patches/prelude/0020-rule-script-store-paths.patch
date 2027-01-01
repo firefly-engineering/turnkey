@@ -1,0 +1,416 @@
+Run genrules and the rules' shell scripts on store-path tools.
+
+Genrules, sh_binary's wrapper, command_alias's trampoline, in-place Python
+binaries, the Clippy wrapper and the Cargo build script's compiler and linker
+shims started through /usr/bin/env, and most called coreutils from PATH. A
+remote action has neither, and a local one's key missed those tools
+(docs/specs/build-service.md, "Executor contract").
+
+system_genrule_toolchain gets two optional attributes, which turnkey's
+toolchains cell sets to store paths (nix/buck2/mappings.nix): `bash`, and
+`script_path`, the directories of the basic tools.
+
+- A genrule runs on that bash, with script_path as its declared PATH. The
+  target's own `env` can override it, for its command only: the script's own
+  mkdir still comes from script_path.
+- A script something else launches names bash in its first line and puts
+  script_path ahead of the PATH it inherits. sh_binary and command_alias read
+  the genrule toolchain, the Rust scripts the C++ toolchain's same attributes
+  (0018-cxx-script-store-paths.patch). turnkey's own rules
+  (nix/buck2/prelude-extensions) do the same with utils/script_shell.bzl.
+- A Python binary whose interpreter is an absolute path starts through /bin/sh,
+  which the executor has, instead of /usr/bin/env.
+- rustdoc runs doctests through that bash instead of /usr/bin/env.
+
+Without the attributes, the shell and the tools are looked up as before. A
+command_alias for several OSes keeps /usr/bin/env: one script runs on each.
+
+src/cmd/check-remote-links checks this against an executor.
+
+--- a/command_alias.bzl
++++ b/command_alias.bzl
+@@ -8,6 +8,7 @@
+ 
+ load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup", "ScriptLanguage")
+ load("@prelude//utils:arglike.bzl", "ArgLike")  # @unused: Used as a type
++load("@prelude//utils:script_shell.bzl", "ScriptShell", "get_rule_script_shell", "make_script_shell")
+ 
+ def command_alias_impl(ctx: AnalysisContext):
+     target_os = ctx.attrs._target_os_type[OsLookup]
+@@ -28,6 +29,7 @@
+         args = cmd_args(ctx.attrs.args),
+         env = ctx.attrs.env,
+         labels = ctx.attrs.labels,
++        shell = get_rule_script_shell(ctx),
+     )
+ 
+     default_info = DefaultInfo(
+@@ -103,6 +105,8 @@
+     env: dict[str, ArgLike],
+     labels: list[str],
+     has_content_based_path: bool = False,
++    # What runs the sh script, without one the bash on PATH
++    shell: ScriptShell | None = None,
+ ) -> CommandAliasOutput:
+     if path == "":
+         fail("Path cannot be empty string")
+@@ -120,7 +124,7 @@
+         windows_trampoline_path = "__command_alias_trampoline.bat"
+ 
+     if target_os.script == ScriptLanguage("sh"):
+-        trampoline, hidden = _command_alias_write_trampoline_unix(actions, unix_trampoline_path, base, args, env, has_content_based_path)
++        trampoline, hidden = _command_alias_write_trampoline_unix(actions, unix_trampoline_path, base, args, env, has_content_based_path, shell)
+     elif target_os.script == ScriptLanguage("bat"):
+         trampoline, hidden = _command_alias_write_trampoline_windows(actions, windows_trampoline_path, base, args, env, labels, has_content_based_path)
+     else:
+@@ -141,10 +145,13 @@
+     )
+ 
+ def _command_alias_write_trampoline_unix(
+-    actions: AnalysisActions, path: str, base: RunInfo | dict[str, RunInfo], args: cmd_args, env: dict[str, ArgLike], has_content_based_path: bool
++    actions: AnalysisActions, path: str, base: RunInfo | dict[str, RunInfo], args: cmd_args, env: dict[str, ArgLike], has_content_based_path: bool, shell: ScriptShell | None
+ ) -> (Artifact, cmd_args):
+     trampoline_args = cmd_args()
+-    trampoline_args.add("#!/usr/bin/env bash")
++    if shell == None or isinstance(base, dict):
++        # A script for several OSes can't name one OS's bash
++        shell = make_script_shell(None, None)
++    trampoline_args.add(shell.header)
+     trampoline_args.add("set -euo pipefail")
+ 
+     if isinstance(base, dict):
+--- a/cxx/script_shell.bzl
++++ b/cxx/script_shell.bzl
+@@ -1,13 +1,7 @@
+ # How the C++ rules run their own shell scripts
+ 
+ load("@prelude//cxx:cxx_toolchain_types.bzl", "CxxToolchainInfo")
+-
+-ScriptShell = record(
+-    # The shell's command line, up to its `-c`
+-    cmd = field(list[typing.Any]),
+-    # The environment the script's action declares
+-    env = field(dict[str, str]),
+-)
++load("@prelude//utils:script_shell.bzl", "ScriptShell", "make_script_shell")
+ 
+ def get_script_shell(cxx_toolchain: CxxToolchainInfo, default: list[str] = ["/usr/bin/env", "bash"]) -> ScriptShell:
+     """
+@@ -16,9 +10,8 @@
+     action inherits.
+     """
+     utilities = cxx_toolchain.binary_utilities_info
+-    bash = utilities.bash if utilities else None
+-    script_path = utilities.script_path if utilities else None
+-    return ScriptShell(
+-        cmd = [bash] if bash else default,
+-        env = {"PATH": script_path} if script_path else {},
++    return make_script_shell(
++        bash = utilities.bash if utilities else None,
++        script_path = utilities.script_path if utilities else None,
++        default = default,
+     )
+--- a/genrule.bzl
++++ b/genrule.bzl
+@@ -16,6 +16,7 @@
+ load("@prelude//android:build_only_native_code.bzl", "is_build_only_native_code")
+ load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
+ load("@prelude//utils:expect.bzl", "expect")
++load("@prelude//utils:script_shell.bzl", "get_rule_script_shell")
+ load("@prelude//utils:utils.bzl", "flatten", "value_or")
+ 
+ GENRULE_OUT_DIR = "out"
+@@ -311,7 +312,8 @@
+     srcs = cmd_args(delimiter = delimiter)
+     for symlink in symlinks:
+         srcs.add(cmd_args(srcs_artifact, format = path_sep.join([".", "{}", symlink.replace("/", path_sep)])))
+-    env_vars = {
++    shell = get_rule_script_shell(ctx)
++    env_vars = ({} if is_windows else shell.env) | {
+         "GEN_DIR": "GEN_DIR_DEPRECATED",
+         "OUT": out_env.as_output(),
+         "SRCDIR": cmd_args(srcs_artifact, format = path_sep.join([".", "{}"])),
+@@ -355,7 +357,8 @@
+     else:
+         script = [
+             # Use a somewhat unique exit code so this can get retried on RE (T99656531).
+-            cmd_args(out_prepare, format = "mkdir -p {} || exit 99"),
++            # The toolchain's mkdir, whatever PATH the target's own env sets.
++            cmd_args(out_prepare, format = ("PATH='{}' ".format(shell.env["PATH"]) if shell.env else "") + "mkdir -p {} || exit 99"),
+             cmd_args("export TMP=${TMPDIR:-/tmp}"),
+         ]
+         script_extension = "sh"
+@@ -430,7 +433,7 @@
+     if is_windows:
+         script_args = ["cmd.exe", "/v:off", "/c", sh_script]
+     else:
+-        script_args = ["/usr/bin/env", "bash", "-e", sh_script]
++        script_args = shell.cmd + ["-e", sh_script]
+ 
+     # Only set metadata arguments when they are non-null
+     metadata_args = {}
+--- a/genrule_toolchain.bzl
++++ b/genrule_toolchain.bzl
+@@ -9,6 +9,10 @@
+ GenruleToolchainInfo = provider(
+     doc = "Genrule toolchain info",
+     fields = {
++        # The bash that runs genrules and the rules' own scripts
++        "bash": provider_field([str, None], default = None),
++        # PATH for them
++        "script_path": provider_field([str, None], default = None),
+         "zip_scrubber": provider_field(typing.Any, default = None),
+     },
+ )
+--- a/python/tools/make_py_package_inplace.py
++++ b/python/tools/make_py_package_inplace.py
+@@ -71,6 +71,12 @@
+ exec "${_self%/*}/<REL_PYTHON>" "$0" "$@"
+ '''"""
+ 
++# The same, for an interpreter with an absolute path.
++_SH_ABSOLUTE = r"""/bin/sh
++"true" '''\'
++exec "<PYTHON_PATH>" "$0" "$@"
++'''"""
++
+ 
+ def parse_args() -> argparse.Namespace:
+     parser = argparse.ArgumentParser(
+@@ -185,9 +191,14 @@
+     """
+ 
+     separators = (os.path.sep, os.path.altsep)
++    if os.path.isabs(python) and platform.system() != "Windows":
++        # An absolute path is machine-independent already. `/bin/sh` runs it, not
++        # `/usr/bin/env`, which a remote action doesn't have, nor the `#!` line, for
++        # the reason below.
++        return _SH_ABSOLUTE.replace("<PYTHON_PATH>", python)
++
+     if os.path.isabs(python) or not any(sep and sep in python for sep in separators):
+-        # An absolute path is machine-independent already, and a bare word is for
+-        # `/usr/bin/env` to look up on `$PATH`. Both work directly in a `#!` line.
++        # A bare word is for `/usr/bin/env` to look up on `$PATH`.
+         #
+         # TODO(nmj): Remove this hack. So, if arg0 in your shebang is a bash script
+         #                 (like /usr/local/fbcode/platform007/bin/python3.7 on macs is)
+--- a/python/tools/tests/make_py_package_inplace_test.py
++++ b/python/tools/tests/make_py_package_inplace_test.py
+@@ -93,13 +93,12 @@
+                 "#!/usr/bin/env python3",
+             )
+ 
+-    def test_absolute_interpreter_is_used_verbatim(self) -> None:
++    def test_absolute_interpreter_is_run_by_sh(self) -> None:
+         with tempfile.TemporaryDirectory() as tmpdir:
+             pex = _make_bootstrapper(Path(tmpdir), "/usr/bin/python3")
+-            self.assertEqual(
+-                pex.read_text(encoding="utf8").splitlines()[0],
+-                "#!/usr/bin/env /usr/bin/python3",
+-            )
++            lines = pex.read_text(encoding="utf8").splitlines()
++            self.assertEqual(lines[0], "#!/bin/sh")
++            self.assertIn('exec "/usr/bin/python3" "$0" "$@"', lines)
+ 
+     def test_artifact_interpreter_uses_sh_trampoline(self) -> None:
+         with tempfile.TemporaryDirectory() as tmpdir:
+--- a/rules_impl.bzl
++++ b/rules_impl.bzl
+@@ -98,6 +98,7 @@
+ load("@prelude//python_bootstrap:python_bootstrap.bzl", "PythonBootstrapSources", "python_bootstrap_binary_impl", "python_bootstrap_library_impl")
+ load("@prelude//third-party:providers.bzl", "ThirdPartyBuildInfo")
+ load("@prelude//transitions:constraint_overrides.bzl", "constraint_overrides")
++load("@prelude//utils:script_shell.bzl", "script_shell_attrs")
+ load("@prelude//zip_file:zip_file.bzl", _zip_file_extra_attributes = "extra_attributes", _zip_file_implemented_rules = "implemented_rules")
+ 
+ _ANDROID_RULES_KEY = "android"
+@@ -501,6 +502,7 @@
+ 
+ _core_extra_attributes = (
+     {
++        "command_alias": script_shell_attrs(),
+         "export_file": constraint_overrides.attributes,
+         "filegroup": constraint_overrides.attributes,
+         "genrule": genrule_attributes() | constraint_overrides.attributes,
+@@ -515,6 +517,7 @@
+ )
+ 
+ _shell_extra_attributes = {
++    "sh_binary": script_shell_attrs(),
+     "sh_test": constraint_overrides.attributes,
+ }
+ 
+--- a/rust/build.bzl
++++ b/rust/build.bzl
+@@ -33,6 +33,7 @@
+ )
+ load("@prelude//cxx:debug.bzl", "SplitDebugMode")
+ load("@prelude//cxx:dwp.bzl", "dwp", "dwp_available")
++load("@prelude//cxx:script_shell.bzl", "get_script_shell")
+ load(
+     "@prelude//cxx:link.bzl",
+     "CxxLinkResult",  # @unused Used as a type
+@@ -402,7 +403,17 @@
+     if compile_ctx.exec_is_windows:
+         runtool = ["--test-runtool=cmd.exe", "--test-runtool-arg=/V:OFF", "--test-runtool-arg=/C"]
+     else:
+-        runtool = ["--test-runtool=/usr/bin/env"]
++        # Runs its arguments: the doctest's wrapper, then the doctest
++        shell = get_script_shell(compile_ctx.cxx_toolchain_info, default = [])
++        if shell.cmd:
++            runtool = [
++                cmd_args(shell.cmd, format = "--test-runtool={}"),
++                "--test-runtool-arg=-c",
++                '--test-runtool-arg=exec "$@"',
++                "--test-runtool-arg=bash",
++            ]
++        else:
++            runtool = ["--test-runtool=/usr/bin/env"]
+ 
+     plain_env, path_env = process_env(compile_ctx, ctx.attrs.env)
+     doc_plain_env, doc_path_env = process_env(compile_ctx, ctx.attrs.doc_env)
+--- a/rust/cargo_buildscript.bzl
++++ b/rust/cargo_buildscript.bzl
+@@ -25,6 +25,7 @@
+     "cxx_inherited_preprocessor_infos",
+     "cxx_merge_cpreprocessors",
+ )
++load("@prelude//cxx:script_shell.bzl", "get_script_shell")
+ load("@prelude//cxx:target_sdk_version.bzl", "get_target_triple")
+ load("@prelude//decls:common.bzl", "buck")
+ load("@prelude//decls:toolchains_common.bzl", "toolchains_common")
+@@ -161,7 +162,7 @@
+         wrapper, _ = ctx.actions.write(
+             script,
+             [
+-                "#!/usr/bin/env bash",
++                get_script_shell(ctx.attrs._cxx_toolchain[CxxToolchainInfo]).header,
+                 # Capture buildscript-selected working directory.
+                 "cc_original_dir=$(pwd)",
+                 # Change directory to the script's location in buck-out, then up
+--- a/rust/context.bzl
++++ b/rust/context.bzl
+@@ -13,6 +13,7 @@
+     "get_default_shared_library_name",
+     "get_shared_library_name_for_param",
+ )
++load("@prelude//cxx:script_shell.bzl", "get_script_shell")
+ load("@prelude//linking:link_info.bzl", "LinkStrategy")
+ load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
+ load("@prelude//rust/tools:attrs.bzl", "RustInternalToolsInfo")
+@@ -233,7 +234,7 @@
+         wrapper_file, _ = ctx.actions.write(
+             ctx.actions.declare_output("__clippy_driver_wrapper.sh", has_content_based_path = True),
+             [
+-                "#!/usr/bin/env bash",
++                get_script_shell(get_cxx_toolchain_info(ctx)).header,
+                 # Force clippy to be clippy: https://github.com/rust-lang/rust-clippy/blob/e405c68b3c1265daa9a091ed9b4b5c5a38c0c0ba/src/driver.rs#L334
+                 "export __CLIPPY_INTERNAL_TESTS=true",
+             ]
+--- a/sh_binary.bzl
++++ b/sh_binary.bzl
+@@ -8,6 +8,7 @@
+ 
+ load("@prelude//:paths.bzl", "paths")
+ load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
++load("@prelude//utils:script_shell.bzl", "ScriptShell", "get_rule_script_shell")
+ 
+ def _derive_link(artifact):
+     if artifact.is_source:
+@@ -28,6 +29,7 @@
+     is_windows: bool,
+     copy_resources: bool,
+     has_content_based_path: bool,
++    shell: ScriptShell,
+ ) -> (Artifact, Artifact):
+     main_path = main.short_path
+     if not append_script_extension:
+@@ -60,7 +62,7 @@
+     # BUCK_DEFAULT_RUNTIME_RESOURCES).
+     if not is_windows:
+         script_content = cmd_args(
+-            "#!/usr/bin/env bash",
++            shell.header,
+             "set -e",
+             # If we access this sh_binary via a unhashed symlink we need to
+             # update the relative source.
+@@ -134,6 +136,7 @@
+         is_windows,
+         ctx.attrs.copy_resources,
+         ctx.attrs.has_content_based_path,
++        get_rule_script_shell(ctx),
+     )
+ 
+     script = script.with_associated_artifacts([resources_dir])
+--- a/toolchains/genrule.bzl
++++ b/toolchains/genrule.bzl
+@@ -8,16 +8,23 @@
+ 
+ load("@prelude//:genrule_toolchain.bzl", "GenruleToolchainInfo")
+ 
+-def _system_genrule_toolchain_impl(_ctx):
++def _system_genrule_toolchain_impl(ctx):
+     return [
+         DefaultInfo(),
+         GenruleToolchainInfo(
++            bash = ctx.attrs.bash,
++            script_path = ":".join(ctx.attrs.script_path) or None,
+             zip_scrubber = None,
+         ),
+     ]
+ 
+ system_genrule_toolchain = rule(
+     impl = _system_genrule_toolchain_impl,
+-    attrs = {},
++    attrs = {
++        # The bash that runs genrules and the rules' own scripts, without one the bash on PATH
++        "bash": attrs.option(attrs.string(), default = None),
++        # The directories they find their basic tools in, without any the PATH they inherit
++        "script_path": attrs.list(attrs.string(), default = []),
++    },
+     is_toolchain_rule = True,
+ )
+--- a/utils/script_shell.bzl
++++ b/utils/script_shell.bzl
+@@ -0,0 +1,41 @@
++# How the rules run their own shell scripts
++
++load("@prelude//:genrule_toolchain.bzl", "GenruleToolchainInfo")
++
++ScriptShell = record(
++    # The shell's command line, up to its `-c` or a script's path
++    cmd = field(list[typing.Any]),
++    # The environment an action that runs `cmd` declares
++    env = field(dict[str, str]),
++    # The first lines of a script that is run by its own path: it may be
++    # launched from anywhere, so it finds its tools itself
++    header = field(list[typing.Any]),
++)
++
++def make_script_shell(bash: typing.Any, script_path: str | None, default: list[str] = ["/usr/bin/env", "bash"]) -> ScriptShell:
++    """
++    The shell a toolchain's `bash` and `script_path` describe. What the
++    toolchain doesn't set stays as it was: `default`, and the `PATH` the
++    script inherits.
++    """
++    cmd = [bash] if bash else default
++    header = [cmd_args("#!", cmd_args(cmd, delimiter = " "), delimiter = "")]
++    if script_path:
++        # Ahead of the caller's PATH, which stays for what the script launches
++        header.append('export PATH="{}${{PATH:+:$PATH}}"'.format(script_path))
++    return ScriptShell(
++        cmd = cmd,
++        env = {"PATH": script_path} if script_path else {},
++        header = header,
++    )
++
++def script_shell_attrs() -> dict[str, Attr]:
++    """What a rule needs for get_rule_script_shell."""
++    return {
++        "_genrule_toolchain": attrs.default_only(attrs.toolchain_dep(default = "toolchains//:genrule", providers = [GenruleToolchainInfo])),
++    }
++
++def get_rule_script_shell(ctx: AnalysisContext, default: list[str] = ["/usr/bin/env", "bash"]) -> ScriptShell:
++    """The genrule toolchain's shell, for a rule with script_shell_attrs."""
++    toolchain = ctx.attrs._genrule_toolchain[GenruleToolchainInfo]
++    return make_script_shell(toolchain.bash, toolchain.script_path, default)

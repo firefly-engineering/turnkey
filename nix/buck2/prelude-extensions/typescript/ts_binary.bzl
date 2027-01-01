@@ -6,6 +6,7 @@
 """TypeScript binary rule implementation."""
 
 load("@prelude//test_caching:test_caching.bzl", "test_caching_kwargs")
+load("@prelude//utils:script_shell.bzl", "get_rule_script_shell", "script_shell_attrs")
 load("@prelude//utils:utils.bzl", "flatten")
 load(":compile.bzl", "compile_with_npm_deps")
 load(":npm.bzl", "NpmPackageInfo")
@@ -88,14 +89,15 @@ def _binary(ctx: AnalysisContext) -> (DefaultInfo, RunInfo):
     # resolve from the node_modules link in the output, which needs the
     # instance closure (npm_hidden) materialized.
     run_script = ctx.actions.declare_output("run.sh")
-    run_script_content = cmd_args(
-        "#!/bin/bash",
-        "exec",
-        toolchain.node.args,
-        cmd_args(out_dir, format = "{}/{}".format("{}", main_js)),
-        '"$@"',
-        delimiter = " ",
-    )
+    run_script_content = get_rule_script_shell(ctx).header + [
+        cmd_args(
+            "exec",
+            toolchain.node.args,
+            cmd_args(out_dir, format = "{}/{}".format("{}", main_js)),
+            '"$@"',
+            delimiter = " ",
+        ),
+    ]
 
     ctx.actions.write(
         run_script,
@@ -170,7 +172,7 @@ _BINARY_ATTRS = {
         default = "toolchains//:typescript",
         providers = [TypeScriptToolchainInfo],
     ),
-}
+} | script_shell_attrs()
 
 typescript_binary = rule(
     impl = _typescript_binary_impl,

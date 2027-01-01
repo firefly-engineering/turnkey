@@ -249,7 +249,7 @@ Dependency generators (`godeps-gen`, `rustdeps-gen`, etc.) are **not** in the re
 
 ## Script Tools
 
-The flake-parts module puts `bash`, `coreutils`, `gawk`, `gnugrep` and `gnused` from the consumer's nixpkgs underneath the default registry, as it adds `tk` on top. The C++ toolchain runs the prelude's own scripts on them (`nix/buck2/mappings.nix`). An entry of the same name in the registry or in `registryExtensions` wins. A complete override (`turnkey.toolchains.registry`) must supply them.
+The flake-parts module puts `bash`, `coreutils`, `diffutils`, `findutils`, `gawk`, `gnugrep` and `gnused` from the consumer's nixpkgs underneath the default registry, as it adds `tk` on top. The genrule and C++ toolchains run genrules and the rules' own scripts on them (`nix/buck2/mappings.nix`). An entry of the same name in the registry or in `registryExtensions` wins. A complete override (`turnkey.toolchains.registry`) must supply them.
 
 ## Adding to Default Registry
 

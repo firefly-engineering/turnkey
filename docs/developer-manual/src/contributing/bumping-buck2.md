@@ -82,8 +82,9 @@ python3 src/cmd/check-execution-platform/__main__.py
 ```
 
 The C++ and Rust rules must still leave links, archives, strips and symbol and
-SONAME extraction to that platform, and run them without `PATH`. This builds
-them against an executor it starts itself, on Linux:
+SONAME extraction to that platform. Those actions, genrules and the scripts of
+the rules turnkey's toolchains serve must run without `PATH` or `/usr/bin/env`. This builds them against
+an executor it starts itself, on Linux:
 
 ```bash
 python3 src/cmd/check-remote-links/__main__.py

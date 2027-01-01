@@ -239,11 +239,9 @@ in
         in
         base // (builtins.mapAttrs mergeToolchain extensions);
 
-      # What the cxx toolchain runs the prelude's scripts on
+      # What the genrule and cxx toolchains run shell scripts on
       # (nix/buck2/mappings.nix), for a registry without them
-      scriptTools = lib.genAttrs [ "bash" "coreutils" "gawk" "gnugrep" "gnused" ] (
-        name: single pkgs.${name}
-      );
+      scriptTools = lib.genAttrs (import ../../buck2/script-tools.nix) (name: single pkgs.${name});
 
       # Built-in turnkey tools that all consumers get automatically
       tk = import ../../packages/tk.nix {

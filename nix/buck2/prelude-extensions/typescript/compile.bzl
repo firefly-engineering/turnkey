@@ -5,6 +5,7 @@
 
 """Compiling TypeScript against npm dependencies from the jsdeps cell."""
 
+load("@prelude//utils:script_shell.bzl", "get_rule_script_shell")
 load("@prelude//utils:utils.bzl", "flatten")
 load(":npm.bzl", "npm_node_modules")
 
@@ -20,8 +21,7 @@ load(":npm.bzl", "npm_node_modules")
 # copies, not symlinks, since tsc resolves modules from a symlink's target.
 # Each package in node_modules resolves its own dependencies from its
 # realpath, its instance's output in the jsdeps cell.
-_SCRIPT = """#!/usr/bin/env bash
-set -euo pipefail
+_SCRIPT = """set -euo pipefail
 
 TSC="$1"
 OUT_DIR="$2"
@@ -73,7 +73,9 @@ def compile_with_npm_deps(
 
     script = ctx.actions.write(
         "build.sh",
-        _SCRIPT.replace("{flags}", " ".join(['"{}"'.format(f) for f in tsc_flags])),
+        get_rule_script_shell(ctx).header + [
+            _SCRIPT.replace("{flags}", " ".join(['"{}"'.format(f) for f in tsc_flags])),
+        ],
         is_executable = True,
     )
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Check where C++ and Rust link actions run with the build service on and off.
+"""Check where links and shell scripts run with the build service on and off.
 
-Builds the C++, Rust and Python targets of this package against a throwaway REAPI
-executor on this machine (buildbox, from the flake's nixpkgs), and reads from
-buck2's event log where each action ran: links, archives, strips, and the
-scripts that extract symbols and SONAMEs:
+Builds the targets of this package against a throwaway REAPI executor on this
+machine (buildbox, from the flake's nixpkgs), and reads from buck2's event log
+where each action ran: links, archives, strips, the scripts that extract
+symbols and SONAMEs, genrules (with a Python binary, an
+sh_binary and a command_alias), and the
+TypeScript, Clippy and Cargo build script actions, which run scripts:
 
 - turnkey.build_service on: remotely, except the link of a target that asks
   for a local one (docs/specs/build-service.md, "Placement");
@@ -16,8 +18,8 @@ executor's address from config files only, and the repo's own daemon and
 outputs stay out of it.
 
 The executor's sandbox holds the Nix store, /bin/sh and the action's inputs,
-and sets no PATH. An action that looks a tool up on PATH fails there, and buck2
-doesn't rerun it locally.
+and sets no PATH. An action that looks a tool up on PATH, or starts through
+/usr/bin/env, fails there, and buck2 doesn't rerun it locally.
 
 Usage (from the repo root, in the dev shell, on Linux):
     python3 src/cmd/check-remote-links/__main__.py
@@ -52,6 +54,14 @@ TARGETS = [
         "link-group-binary",
         "merged-python-binary",
         "soname-binary",
+        "genrule",
+        "own-path-genrule",
+        "python-binary-genrule",
+        "sh-binary-genrule",
+        "command-alias-genrule",
+        "typescript-binary",
+        "rust-binary[clippy.txt]",
+        "build-script-run[out_dir]",
     )
 ]
 
@@ -79,6 +89,14 @@ EXPECTED = {
     ("merged-python-binary", "omnibus_undefined_symbols"),
     ("merged-python-binary", "omnibus_version_script"),
     ("prebuilt-greeting", "extract_soname"),
+    ("genrule", "genrule"),
+    ("own-path-genrule", "genrule"),
+    ("python-binary-genrule", "genrule"),
+    ("sh-binary-genrule", "genrule"),
+    ("command-alias-genrule", "genrule"),
+    ("typescript-binary", "typescript_compile"),
+    ("rust-binary", "clippy"),
+    ("build-script-run", "buildscript"),
 }
 ASKS_FOR_LOCAL = {("cxx-binary-local", "cxx_link_executable")}
 
@@ -154,7 +172,12 @@ def make_project(root: Path, build_service: bool, address: str) -> None:
     )
     (root / ".turnkey").mkdir()
     for cell in Path(".turnkey").iterdir():
-        (root / cell).symlink_to(cell.resolve())
+        if cell.is_dir() and not cell.is_symlink():
+            # tk materialized it, as links into the Nix store. A link to it
+            # would take the sandbox through this repo, which it doesn't see.
+            shutil.copytree(cell, root / cell, symlinks=True)
+        else:
+            (root / cell).symlink_to(cell.resolve())
     package = PACKAGE.removeprefix("root//")
     shutil.copytree(package, root / package)
 
