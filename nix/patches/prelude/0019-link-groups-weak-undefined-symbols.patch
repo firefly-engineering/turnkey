@@ -1,0 +1,32 @@
+cxx: don't require a link group's weak undefined symbols.
+
+A link group's undefined symbols become `-u` arguments of the executable's
+link. They included the weak ones, so the C runtime's optional references, such
+as __register_frame_info, became mandatory and the link failed. Link groups now
+extract the strong ones only, as omnibus does.
+
+That filter dropped weak functions (`nm` type `w`) and kept weak objects (`v`).
+It drops both.
+
+--- a/cxx/link_groups.bzl
++++ b/cxx/link_groups.bzl
+@@ -1028,6 +1028,8 @@
+         ctx = ctx,
+         cxx_toolchain = get_cxx_toolchain_info(ctx),
+         output = lib.output,
++        # A weak reference is optional; `-u` would make the executable require it
++        weak = False,
+         category_prefix = "link_groups",
+         prefer_local = prefer_local,
+         anonymous = anonymous,
+--- a/cxx/symbols.bzl
++++ b/cxx/symbols.bzl
+@@ -94,7 +94,7 @@
+         script = (
+             "set -euo pipefail; "
+             + '"$1" {} "${{@:2}}"'.format(nm_flags)
+-            + (' | (grep -v "\\sw\\s*$" || true)' if undefined_only and not undefined_weak else "")
++            + (' | (grep -v "\\s[wv]\\s*$" || true)' if undefined_only and not undefined_weak else "")
+             +
+             # Grab only the symbol name field.
+             ' | cut -d" " -f2 '
