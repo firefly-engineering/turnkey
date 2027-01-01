@@ -1,0 +1,100 @@
+cxx: let links and archives run remotely, without PATH.
+
+Upstream's system_cxx_toolchain asks for C and C++ links and archives to run
+locally, and the Rust rules follow it for the rustc action that links a
+binary. With the build service on, these actions still ran on the client,
+although remote is the default placement (docs/specs/build-service.md). Leave
+the placement to the execution platform: with the service off, and on macOS,
+it has no remote executor. A target's own `link_execution_preference` still
+wins; for C++ binaries the toolchain's setting used to override it.
+
+A remote action has no PATH, so its tools need paths of their own:
+
+- The rule runs `nm`, `objcopy`, `objdump`, `ranlib`, `strip` and `llvm-link`
+  from PATH. It gets an optional attribute for each, which turnkey's
+  toolchains cell sets to store paths (nix/buck2/mappings.nix), as it does the
+  existing `archiver`. Without them, each tool is looked up on PATH as before.
+- The scripts cmd_script writes, such as the Rust rules' linker wrapper, find
+  bash through PATH. They only run one command with "$@", so /bin/sh does.
+
+src/cmd/check-remote-links checks this against an executor.
+
+--- a/toolchains/cxx.bzl
++++ b/toolchains/cxx.bzl
+@@ -127,7 +127,7 @@
+             pic_behavior = PicBehavior("supported")
+ 
+     if cxx_tools_info.compiler_type == "clang":
+-        llvm_link = RunInfo(args = ["llvm-link"])
++        llvm_link = _binary_utility(ctx, "llvm-link")
+     else:
+         llvm_link = None
+ 
+@@ -158,9 +158,10 @@
+                 generate_linker_maps = False,
+                 lto_mode = LtoMode("none"),
+                 type = linker_type,
+-                link_binaries_locally = True,
+-                link_libraries_locally = True,
+-                archive_objects_locally = True,
++                # Where actions run is the execution platform's call
++                link_binaries_locally = False,
++                link_libraries_locally = False,
++                archive_objects_locally = False,
+                 use_archiver_flags = True,
+                 static_dep_runtime_ld_flags = [],
+                 static_pic_dep_runtime_ld_flags = [],
+@@ -181,11 +182,11 @@
+             ),
+             bolt_enabled = False,
+             binary_utilities_info = BinaryUtilitiesInfo(
+-                nm = RunInfo(args = ["nm"]),
+-                objcopy = RunInfo(args = ["objcopy"]),
+-                objdump = RunInfo(args = ["objdump"]),
+-                ranlib = RunInfo(args = ["ranlib"]),
+-                strip = RunInfo(args = ["strip"]),
++                nm = _binary_utility(ctx, "nm"),
++                objcopy = _binary_utility(ctx, "objcopy"),
++                objdump = _binary_utility(ctx, "objdump"),
++                ranlib = _binary_utility(ctx, "ranlib"),
++                strip = _binary_utility(ctx, "strip"),
+                 dwp = None,
+             ),
+             cxx_compiler_info = CxxCompilerInfo(
+@@ -239,6 +240,10 @@
+ def _run_info(args):
+     return None if args == None else RunInfo(args = [args])
+ 
++def _binary_utility(ctx: AnalysisContext, name: str) -> RunInfo:
++    # cxx_tools_info_toolchain has no such attributes
++    return RunInfo(args = [getattr(ctx.attrs, name.replace("-", "_"), None) or name])
++
+ system_cxx_toolchain = rule(
+     impl = _system_cxx_toolchain_impl,
+     attrs = {
+@@ -256,6 +261,13 @@
+         "link_ordering": attrs.option(attrs.enum(LinkOrdering.values()), default = None),
+         "link_style": attrs.string(default = "shared"),
+         "linker": attrs.option(attrs.string(), default = None),
++        # The binary utilities to run: a store path enters action keys, without one the tool is looked up on PATH
++        "llvm_link": attrs.option(attrs.string(), default = None),
++        "nm": attrs.option(attrs.string(), default = None),
++        "objcopy": attrs.option(attrs.string(), default = None),
++        "objdump": attrs.option(attrs.string(), default = None),
++        "ranlib": attrs.option(attrs.string(), default = None),
++        "strip": attrs.option(attrs.string(), default = None),
+         "post_link_flags": attrs.list(attrs.arg(), default = []),
+         "rc_compiler": attrs.option(attrs.string(), default = None),
+         "rc_flags": attrs.list(attrs.arg(), default = []),
+--- a/utils/cmd_script.bzl
++++ b/utils/cmd_script.bzl
+@@ -39,7 +39,8 @@
+         wrapper, _ = actions.write(
+             actions.declare_output("{}.sh".format(name), has_content_based_path = has_content_based_path),
+             [
+-                "#!/usr/bin/env bash",
++                # Not bash from PATH: an action may have none
++                "#!/bin/sh",
+                 cmd_args(cmd_args(shell_quoted, delimiter = " \\\n"), format = '{} "$@"\n'),
+             ],
+             is_executable = True,
