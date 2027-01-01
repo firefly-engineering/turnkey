@@ -529,6 +529,53 @@
             ) "runtime deps: a shell not declaring lld gets ${toString undeclared}, not the default";
             pkgs.runCommand "runtime-deps-versions-check" { } "touch $out";
 
+          # A shell of the flake-parts module has the flake-level registry
+          # only: defining turnkey.registry or turnkey.tellerLib on a shell
+          # fails, where it would change the shell's packages but not its
+          # toolchains cell. Checked at evaluation, through a consumer's flake.
+          checks.per-shell-registry =
+            let
+              # Whether a shell with `definition` on it evaluates its packages
+              evaluates =
+                definition:
+                (builtins.tryEval (
+                  builtins.length
+                    (flake-parts.lib.evalFlakeModule { inherit inputs; } {
+                      imports = [
+                        inputs.devenv.flakeModule
+                        self.flakeModules.turnkey
+                      ];
+                      systems = [ system ];
+                      perSystem = {
+                        turnkey.toolchains = {
+                          declarationFiles.default = ./nix/lib/testdata/declares-go.toml;
+                          wrapNativeTools = false;
+                        };
+                        devenv.shells.default = definition;
+                      };
+                    }).config.allSystems.${system}.devenv.shells.default.packages
+                )).success;
+              added.versions.default = pkgs.emptyDirectory;
+              added.default = "default";
+              rejected = {
+                "an entry the flake-level registry lacks" = {
+                  turnkey.registry.added = added;
+                };
+                "a whole registry" = {
+                  turnkey.registry = lib.mkForce (self.lib.defaultTellerRegistry system);
+                };
+                "a tellerLib" = {
+                  turnkey.tellerLib = lib.mkForce self.lib.defaultTellerLib;
+                };
+              };
+              accepted = builtins.attrNames (lib.filterAttrs (_: evaluates) rejected);
+            in
+            assert lib.assertMsg (evaluates { }) "per-shell registry: a shell without one doesn't evaluate";
+            assert lib.assertMsg (
+              accepted == [ ]
+            ) "per-shell registry: a shell may define ${lib.concatStringsSep ", " accepted}";
+            pkgs.runCommand "per-shell-registry-check" { } "touch $out";
+
           # use_turnkey runs `tk sync` and `tk materialize` with the tk its
           # shell's toolchain.toml declares, else the default, with Buck2 on
           # and off. Checked at evaluation, through a consumer's flake.

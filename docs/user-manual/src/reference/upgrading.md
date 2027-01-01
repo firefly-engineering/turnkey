@@ -2,6 +2,17 @@
 
 What changes when a project moves to a newer turnkey, and what to do about it.
 
+## A shell can't override the registry
+
+Defining `turnkey.registry` or `turnkey.tellerLib` on a shell
+(`devenv.shells.<name>.turnkey`) now fails evaluation. Such an override changed
+the shell's packages, but not its Buck2 toolchains.
+
+- **Move the definition to the flake level**: `turnkey.toolchains.registry`,
+  `registryExtensions`, `tellerRegistry` or `tellerLib`. It applies to every
+  shell. Shells that need different versions pin them in their
+  `toolchain.toml`, from versions added with `registryExtensions`.
+
 ## The C++ toolchain needs shell tools from the registry
 
 The C++ toolchain, which the Go and Rust ones need too, now names the shell

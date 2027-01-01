@@ -16,9 +16,14 @@ Enable Turnkey for this shell.
 
 Path to toolchain.toml file.
 
-### turnkey.registry
+### Registry
 
-Package registry (usually inherited from flake-parts).
+A shell has no registry of its own. The flake-parts module sets the read-only
+`turnkey.registry` and `turnkey.tellerLib` on every shell, and defining either
+on a shell fails evaluation. Use the flake-level options instead:
+`turnkey.toolchains.registry`, `registryExtensions`, `tellerRegistry` and
+`tellerLib` (see [Registry](../architecture/registry.md)). Shells can still
+differ by the versions their `toolchain.toml` declares.
 
 ## How It Works
 
