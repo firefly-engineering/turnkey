@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Check where links, archives and strips run with the build service on and off.
+"""Check where C++ and Rust link actions run with the build service on and off.
 
-Builds the C++ and Rust targets of this package against a throwaway REAPI
+Builds the C++, Rust and Python targets of this package against a throwaway REAPI
 executor on this machine (buildbox, from the flake's nixpkgs), and reads from
-buck2's event log where each action ran:
+buck2's event log where each action ran: links, archives, strips, and the
+scripts that extract symbols and SONAMEs:
 
 - turnkey.build_service on: remotely, except the link of a target that asks
   for a local one (docs/specs/build-service.md, "Placement");
@@ -48,8 +49,14 @@ TARGETS = [
         "rust-library[static][stripped]",
         "rust-binary",
         "rust-test",
+        "link-group-binary",
+        "merged-python-binary",
+        "soname-binary",
     )
 ]
+
+# The anonymous targets that extract symbols, as buck2 names them
+ANON_SYMBOLS = "_anon_extract_symbol_names_impl_rule"
 
 # (target, action category): the actions that must be seen, all of which run
 # remotely with the build service on, except ASKS_FOR_LOCAL
@@ -62,6 +69,16 @@ EXPECTED = {
     ("rust-library", "strip_debug"),
     ("rust-binary", "rustc"),
     ("rust-test", "rustc"),
+    ("link-group-binary", "link_groups_undefined_syms"),
+    ("link-group-binary", "link_groups_global_syms"),
+    ("link-group-binary", "link_groups_undefined_syms_args"),
+    ("link-group-binary", "link_groups_dynamic_list"),
+    ("merged-python-binary", "omnibus_global_symbol_flags"),
+    (ANON_SYMBOLS, "omnibus_undefined_syms"),
+    (ANON_SYMBOLS, "omnibus_global_syms"),
+    ("merged-python-binary", "omnibus_undefined_symbols"),
+    ("merged-python-binary", "omnibus_version_script"),
+    ("prebuilt-greeting", "extract_soname"),
 }
 ASKS_FOR_LOCAL = {("cxx-binary-local", "cxx_link_executable")}
 
@@ -167,10 +184,14 @@ def build(root: Path) -> dict[tuple[str, str], set[str]]:
             action = json.loads(line)["Event"]["data"]["SpanEnd"]["data"][
                 "ActionExecution"
             ]
-            label = action["key"]["owner"]["TargetLabel"]["label"]
+            owner = action["key"]["owner"]
+            if "AnonTarget" in owner:
+                label = owner["AnonTarget"]["name"]
+            else:
+                label = owner["TargetLabel"]["label"]
+                if label["package"] != PACKAGE:
+                    continue
         except (KeyError, TypeError):
-            continue
-        if label["package"] != PACKAGE:
             continue
         # One that fell back to local execution ran two commands
         for command in action["commands"]:

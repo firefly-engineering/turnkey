@@ -354,6 +354,9 @@ another executor config, chosen by one buckconfig value,
   keeps C and C++ links and archives, and the `rustc` action that links a Rust
   binary, on the client; a prelude patch leaves them to the platform. A C++
   target gets a local link with `link_execution_preference = "local"`.
+- **The C++ rules' symbol and SONAME scripts use store paths.** The toolchain's
+  `bash` runs them, with its `script_path` as their declared `PATH`. Both come
+  from the registry's `bash`, `coreutils`, `gawk`, `gnugrep` and `gnused`.
 - **The switch is explicit.** `[buck2_re_client]` says where a service is, not
   that builds use it: the test result cache writes that section too.
 - **The output paths don't change.** The platform keeps upstream's label and
@@ -392,8 +395,9 @@ After changing the platform, compare what buck2 sees with this table:
 python3 src/cmd/check-execution-platform/__main__.py
 ```
 
-To see where links, archives and strips really run, build a few C++ and Rust
-targets against a throwaway executor on this machine (Linux only). Its sandbox
+To see where links, archives, strips and the scripts that extract symbols and
+SONAMEs really run, build a few C++, Rust and Python targets against a
+throwaway executor on this machine (Linux only). Its sandbox
 has no `PATH`, so it also catches a tool that isn't named by store path:
 
 ```bash

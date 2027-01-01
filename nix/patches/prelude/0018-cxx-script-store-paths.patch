@@ -1,0 +1,363 @@
+cxx: run the symbol and SONAME scripts without the action's PATH.
+
+Symbol extraction, the scripts that combine symbol files (link groups,
+omnibus) and SONAME extraction ran the bash on PATH, or `sh`, and piped
+through the coreutils, grep, sed and awk on PATH. A remote action has neither
+PATH nor /usr/bin/env, and a local one's key missed those tools
+(docs/specs/build-service.md, "Executor contract").
+
+system_cxx_toolchain gets two optional attributes, which turnkey's toolchains
+cell sets to store paths (nix/buck2/mappings.nix): `bash`, which these actions
+then run by path, and `script_path`, the directories they then declare as
+their PATH. Both enter their keys. Without them, the shell and the tools are
+looked up on PATH as before.
+
+SONAME extraction also ran the `objdump` on PATH; it now runs the toolchain's.
+
+src/cmd/check-remote-links checks this against an executor.
+
+--- a/cxx/cxx.bzl
++++ b/cxx/cxx.bzl
+@@ -913,6 +913,7 @@
+     elif shared_lib != None and ctx.attrs.extract_soname:
+         soname = extract_soname_from_shlib(
+             actions = ctx.actions,
++            cxx_toolchain = toolchain_info,
+             name = "__soname__.txt",
+             shared_lib = shared_lib,
+         )
+--- a/cxx/cxx_toolchain_types.bzl
++++ b/cxx/cxx_toolchain_types.bzl
+@@ -100,6 +100,8 @@
+ 
+ BinaryUtilitiesInfo = provider(
+     fields = {
++        # The bash that runs the prelude's own scripts
++        "bash": provider_field(typing.Any, default = None),
+         "bolt": provider_field(typing.Any, default = None),
+         "custom_tools": provider_field(dict[str, RunInfo], default = {}),
+         "dwp": provider_field(typing.Any, default = None),
+@@ -107,6 +109,8 @@
+         "objcopy": provider_field(typing.Any, default = None),
+         "objdump": provider_field(typing.Any, default = None),
+         "ranlib": provider_field(typing.Any, default = None),
++        # PATH for those scripts
++        "script_path": provider_field([str, None], default = None),
+         "strip": provider_field(typing.Any, default = None),
+     }
+ )
+--- a/cxx/link_groups.bzl
++++ b/cxx/link_groups.bzl
+@@ -1062,6 +1062,7 @@
+     sym_linker_flags.append(
+         get_undefined_symbols_args(
+             ctx = ctx,
++            cxx_toolchain = get_cxx_toolchain_info(ctx),
+             name = "undefined_symbols_args",
+             symbol_files = undefined_symfiles,
+             category = "link_groups_undefined_syms_args",
+@@ -1072,6 +1073,7 @@
+     # linker flags.
+     dynamic_list_vers = create_dynamic_list_version_script(
+         actions = ctx.actions,
++        cxx_toolchain = get_cxx_toolchain_info(ctx),
+         name = "dynamic_list.vers",
+         symbol_files = global_symfiles,
+         category = "link_groups_dynamic_list",
+--- a/cxx/omnibus.bzl
++++ b/cxx/omnibus.bzl
+@@ -56,6 +56,7 @@
+ )
+ load("@prelude//utils:utils.bzl", "flatten", "value_or")
+ load(":cxx_context.bzl", "get_cxx_toolchain_info")
++load(":script_shell.bzl", "get_script_shell")
+ load(
+     ":link_types.bzl",
+     "link_options",
+@@ -378,15 +379,15 @@
+     # TODO(T110378130): As is the case in v1, we don't properly extract flags
+     # from argsfiles embedded in existing args.
+     script = "set -euo pipefail; " + "cat \"$@\" | (grep -- '{0}' || [[ $? == 1 ]]) | sed 's|{0}|\\2|' | LC_ALL=C sort -S 10% -u > {{}}".format(pattern)
++    shell = get_script_shell(get_cxx_toolchain_info(ctx))
+     ctx.actions.run(
+-        [
+-            "/usr/bin/env",
+-            "bash",
++        shell.cmd + [
+             "-c",
+             cmd_args(output.as_output(), format = script),
+             "",
+             argsfile,
+         ],
++        env = shell.env,
+         category = "omnibus_global_symbol_flags",
+         prefer_local = prefer_local,
+         weight_percentage = 15,  # 10% + a little padding
+@@ -432,6 +433,7 @@
+ 
+     return create_global_symbols_version_script(
+         actions = ctx.actions,
++        cxx_toolchain = get_cxx_toolchain_info(ctx),
+         name = "__global_symbols__.vers",
+         category = "omnibus_version_script",
+         symbol_files = global_symbols_files,
+@@ -477,6 +479,7 @@
+                 pre_flags = [
+                     get_undefined_symbols_args(
+                         ctx = ctx,
++                        cxx_toolchain = get_cxx_toolchain_info(ctx),
+                         name = "__undefined_symbols__.argsfile",
+                         symbol_files = non_body_root_undefined_syms,
+                         category = "omnibus_undefined_symbols",
+--- a/cxx/script_shell.bzl
++++ b/cxx/script_shell.bzl
+@@ -0,0 +1,24 @@
++# How the C++ rules run their own shell scripts
++
++load("@prelude//cxx:cxx_toolchain_types.bzl", "CxxToolchainInfo")
++
++ScriptShell = record(
++    # The shell's command line, up to its `-c`
++    cmd = field(list[typing.Any]),
++    # The environment the script's action declares
++    env = field(dict[str, str]),
++)
++
++def get_script_shell(cxx_toolchain: CxxToolchainInfo, default: list[str] = ["/usr/bin/env", "bash"]) -> ScriptShell:
++    """
++    The toolchain's bash and the `PATH` its scripts find their tools on. What
++    the toolchain doesn't set stays as it was: `default`, and the `PATH` the
++    action inherits.
++    """
++    utilities = cxx_toolchain.binary_utilities_info
++    bash = utilities.bash if utilities else None
++    script_path = utilities.script_path if utilities else None
++    return ScriptShell(
++        cmd = [bash] if bash else default,
++        env = {"PATH": script_path} if script_path else {},
++    )
+--- a/cxx/symbols.bzl
++++ b/cxx/symbols.bzl
+@@ -13,6 +13,7 @@
+     "CxxToolchainInfo",
+     "LinkerType",
+ )
++load("@prelude//cxx:script_shell.bzl", "get_script_shell")
+ load("@prelude//os_lookup:defs.bzl", "Os", "OsLookup")
+ 
+ def _extract_symbol_names(
+@@ -83,6 +84,7 @@
+                     [IO.File]::WriteAllLines('{{}}', $lines)
+                 }}
+             }}""".format(nm_flags)
++        env = {}
+         symbol_extraction_args = [
+             "powershell",
+             "-Command",
+@@ -129,9 +131,9 @@
+             # run in parallel, they'll have cumulative allocations larger than RAM.
+             " | LC_ALL=C sort -S 10% -u > {}"
+         )
+-        symbol_extraction_args = [
+-            "/usr/bin/env",
+-            "bash",
++        shell = get_script_shell(cxx_toolchain)
++        env = shell.env
++        symbol_extraction_args = shell.cmd + [
+             "-c",
+             cmd_args(output.as_output(), format = script),
+             "",
+@@ -143,6 +145,7 @@
+             nm,
+         ]
+         + objects,
++        env = env,
+         category = category,
+         identifier = identifier,
+         prefer_local = prefer_local,
+@@ -296,6 +299,7 @@
+ 
+ def _create_symbols_file_from_script(
+     actions: AnalysisActions,
++    cxx_toolchain: CxxToolchainInfo,
+     name: str,
+     script: str,
+     symbol_files: list[Artifact],
+@@ -312,9 +316,8 @@
+     all_symbol_files = actions.write(name + ".symbols", symbol_files, has_content_based_path = False)
+     all_symbol_files = cmd_args(all_symbol_files, hidden = symbol_files)
+     output = actions.declare_output(name, has_content_based_path = True)
+-    cmd = [
+-        "/usr/bin/env",
+-        "bash",
++    shell = get_script_shell(cxx_toolchain)
++    cmd = shell.cmd + [
+         "-c",
+         script,
+         "",
+@@ -323,6 +326,7 @@
+     ]
+     actions.run(
+         cmd,
++        env = shell.env,
+         category = category,
+         prefer_local = prefer_local,
+         weight_percentage = weight_percentage,
+@@ -331,10 +335,11 @@
+     return output
+ 
+ def get_undefined_symbols_args(
+-    ctx: AnalysisContext, name: str, symbol_files: list[Artifact], category: [str, None] = None, identifier: [str, None] = None, prefer_local: bool = False
++    ctx: AnalysisContext, cxx_toolchain: CxxToolchainInfo, name: str, symbol_files: list[Artifact], category: [str, None] = None, identifier: [str, None] = None, prefer_local: bool = False
+ ) -> cmd_args:
+     argsfile = create_undefined_symbols_argsfile(
+         ctx.actions,
++        cxx_toolchain,
+         name,
+         symbol_files,
+         category,
+@@ -344,7 +349,7 @@
+     return cmd_args(argsfile, format = "@{}")
+ 
+ def create_undefined_symbols_argsfile(
+-    actions: AnalysisActions, name: str, symbol_files: list[Artifact], category: [str, None] = None, identifier: [str, None] = None, prefer_local: bool = False
++    actions: AnalysisActions, cxx_toolchain: CxxToolchainInfo, name: str, symbol_files: list[Artifact], category: [str, None] = None, identifier: [str, None] = None, prefer_local: bool = False
+ ) -> Artifact:
+     """
+     Combine files with sorted lists of symbols names into an argsfile to pass
+@@ -352,6 +357,7 @@
+     """
+     return _create_symbols_file_from_script(
+         actions = actions,
++        cxx_toolchain = cxx_toolchain,
+         name = name,
+         script = """\
+ set -euo pipefail
+@@ -366,7 +372,7 @@
+     )
+ 
+ def create_undefined_symbols_linker_script(
+-    actions: AnalysisActions, name: str, symbol_files: list[Artifact], category: [str, None] = None, identifier: [str, None] = None, prefer_local: bool = False
++    actions: AnalysisActions, cxx_toolchain: CxxToolchainInfo, name: str, symbol_files: list[Artifact], category: [str, None] = None, identifier: [str, None] = None, prefer_local: bool = False
+ ) -> Artifact:
+     """
+     Combine files with sorted lists of symbols names into a linker script
+@@ -374,6 +380,7 @@
+     """
+     return _create_symbols_file_from_script(
+         actions = actions,
++        cxx_toolchain = cxx_toolchain,
+         name = name,
+         script = """\
+ set -euo pipefail;
+@@ -390,7 +397,7 @@
+     )
+ 
+ def create_global_symbols_version_script(
+-    actions: AnalysisActions, name: str, symbol_files: list[Artifact], identifier: [str, None] = None, category: [str, None] = None, prefer_local: bool = False
++    actions: AnalysisActions, cxx_toolchain: CxxToolchainInfo, name: str, symbol_files: list[Artifact], identifier: [str, None] = None, category: [str, None] = None, prefer_local: bool = False
+ ) -> Artifact:
+     """
+     Combine files with sorted lists of symbols names into an argsfile to pass
+@@ -398,6 +405,7 @@
+     """
+     return _create_symbols_file_from_script(
+         actions = actions,
++        cxx_toolchain = cxx_toolchain,
+         name = name,
+         script = """\
+ set -euo pipefail
+@@ -416,7 +424,7 @@
+     )
+ 
+ def create_dynamic_list_version_script(
+-    actions: AnalysisActions, name: str, symbol_files: list[Artifact], identifier: [str, None] = None, category: [str, None] = None, prefer_local: bool = False
++    actions: AnalysisActions, cxx_toolchain: CxxToolchainInfo, name: str, symbol_files: list[Artifact], identifier: [str, None] = None, category: [str, None] = None, prefer_local: bool = False
+ ) -> Artifact:
+     """
+     Combine files with sorted lists of symbols names into a dynamic list version
+@@ -424,6 +432,7 @@
+     """
+     return _create_symbols_file_from_script(
+         actions = actions,
++        cxx_toolchain = cxx_toolchain,
+         name = name,
+         script = """\
+ set -euo pipefail
+--- a/cxx/user/cxx_toolchain_override.bzl
++++ b/cxx/user/cxx_toolchain_override.bzl
+@@ -216,6 +216,8 @@
+ 
+     base_binary_utilities_info = base_toolchain.binary_utilities_info
+     binary_utilities_info = BinaryUtilitiesInfo(
++        bash = base_binary_utilities_info.bash,
++        script_path = base_binary_utilities_info.script_path,
+         bolt = _pick_bin(ctx.attrs.bolt, base_binary_utilities_info.bolt),
+         nm = _pick_bin(ctx.attrs.nm, base_binary_utilities_info.nm),
+         objcopy = _pick_bin(ctx.attrs.objcopy, base_binary_utilities_info.objcopy),
+--- a/linking/shared_libraries.bzl
++++ b/linking/shared_libraries.bzl
+@@ -7,6 +7,7 @@
+ # above-listed licenses.
+ 
+ load("@prelude//cxx:cxx_toolchain_types.bzl", "CxxToolchainInfo")
++load("@prelude//cxx:script_shell.bzl", "get_script_shell")
+ load(
+     "@prelude//cxx:transformation_spec.bzl",
+     "TransformationKind",
+@@ -379,18 +380,21 @@
+         dir = True,
+     )
+ 
+-def extract_soname_from_shlib(actions: AnalysisActions, name: str, shared_lib: Artifact) -> Artifact:
++def extract_soname_from_shlib(actions: AnalysisActions, cxx_toolchain: CxxToolchainInfo, name: str, shared_lib: Artifact) -> Artifact:
+     """
+     Extract the SONAME from a shared library into a file.
+     """
+     soname = actions.declare_output(name, has_content_based_path = False)
++    utilities = cxx_toolchain.binary_utilities_info
++    shell = get_script_shell(cxx_toolchain, default = ["sh"])
+     cmd = cmd_args(
+-        "sh",
++        shell.cmd,
+         "-c",
+-        '''set -euo pipefail; objdump -p "$1" | grep SONAME | awk '{print $2}' > "$2"''',
++        '''set -euo pipefail; lib="$1"; out="$2"; shift 2; "$@" -p "$lib" | grep SONAME | awk '{print $2}' > "$out"''',
+         "",
+         shared_lib,
+         soname.as_output(),
++        (utilities.objdump if utilities else None) or "objdump",
+     )
+-    actions.run(cmd, category = "extract_soname", identifier = shared_lib.short_path)
++    actions.run(cmd, env = shell.env, category = "extract_soname", identifier = shared_lib.short_path)
+     return soname
+--- a/toolchains/cxx.bzl
++++ b/toolchains/cxx.bzl
+@@ -182,6 +182,9 @@
+             ),
+             bolt_enabled = False,
+             binary_utilities_info = BinaryUtilitiesInfo(
++                # cxx_tools_info_toolchain has neither attribute
++                bash = _run_info(getattr(ctx.attrs, "bash", None)),
++                script_path = ":".join(getattr(ctx.attrs, "script_path", [])) or None,
+                 nm = _binary_utility(ctx, "nm"),
+                 objcopy = _binary_utility(ctx, "objcopy"),
+                 objdump = _binary_utility(ctx, "objdump"),
+@@ -248,6 +251,8 @@
+     impl = _system_cxx_toolchain_impl,
+     attrs = {
+         "archiver": attrs.option(attrs.string(), default = None),
++        # The bash that runs the C++ rules' own scripts, without one the bash on PATH
++        "bash": attrs.option(attrs.string(), default = None),
+         "c_flags": attrs.list(attrs.arg(), default = []),
+         "compiler": attrs.option(attrs.string(), default = None),
+         "compiler_type": attrs.option(attrs.string(), default = None),  # One of the supported C++ compiler types.
+@@ -271,6 +276,8 @@
+         "post_link_flags": attrs.list(attrs.arg(), default = []),
+         "rc_compiler": attrs.option(attrs.string(), default = None),
+         "rc_flags": attrs.list(attrs.arg(), default = []),
++        # The directories those scripts find coreutils, grep, sed and awk in, without any the action's PATH
++        "script_path": attrs.list(attrs.string(), default = []),
+         "supports_content_based_paths": attrs.bool(default = False),
+         "_cxx_tools_info": attrs.exec_dep(
+             providers = [CxxToolsInfo],

@@ -598,9 +598,9 @@
           checks.buck2-generators =
             let
               # Every registry name, each a store-path-like stand-in
-              registry = lib.mapAttrs (name: _: { outPath = "/nix/store/stand-in-${name}"; }) (
-                self.lib.defaultTellerRegistry system
-              );
+              registry = lib.mapAttrs (name: _: {
+                outPath = "/nix/store/stand-in-${name}";
+              }) config.devenv.shells.default.turnkey.registry;
               preprocessor = {
                 outPath = "/nix/store/stand-in-mdbook-admonish";
               };
@@ -668,6 +668,7 @@
                     name = "cxx",
                     visibility = ["PUBLIC"],
                     archiver = "/nix/store/stand-in-clang/bin/ar",
+                    bash = "/nix/store/stand-in-bash/bin/bash",
                     compiler = "/nix/store/stand-in-clang/bin/clang",
                     cxx_compiler = "/nix/store/stand-in-clang/bin/clang++",
                     link_flags = ["-B/nix/store/stand-in-lld/bin"],
@@ -677,6 +678,7 @@
                     objcopy = "/nix/store/stand-in-clang/bin/objcopy",
                     objdump = "/nix/store/stand-in-clang/bin/objdump",
                     ranlib = "/nix/store/stand-in-clang/bin/ranlib",
+                    script_path = ["/nix/store/stand-in-coreutils/bin","/nix/store/stand-in-gawk/bin","/nix/store/stand-in-gnugrep/bin","/nix/store/stand-in-gnused/bin"],
                     strip = "/nix/store/stand-in-clang/bin/strip",
                 )'' cxxCell.buckFile;
               # With the cell package's firstExisting standing in as "the

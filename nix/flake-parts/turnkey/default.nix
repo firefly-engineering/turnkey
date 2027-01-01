@@ -64,6 +64,7 @@ in
           description = ''
             Complete registry override. When set, replaces the default registry entirely.
             Each entry should have: { versions = { "<ver>" = <pkg>; }; default = "<ver>"; }
+            It then needs every entry the Buck2 toolchains read, such as clang, lld and bash.
             Prefer using registryExtensions to add packages without duplicating defaults.
           '';
         };
@@ -238,6 +239,12 @@ in
         in
         base // (builtins.mapAttrs mergeToolchain extensions);
 
+      # What the cxx toolchain runs the prelude's scripts on
+      # (nix/buck2/mappings.nix), for a registry without them
+      scriptTools = lib.genAttrs [ "bash" "coreutils" "gawk" "gnugrep" "gnused" ] (
+        name: single pkgs.${name}
+      );
+
       # Built-in turnkey tools that all consumers get automatically
       tk = import ../../packages/tk.nix {
         inherit pkgs lib;
@@ -248,7 +255,8 @@ in
       };
 
       # Registry merging:
-      # 1. Start with default registry (from teller)
+      # 1. Start with the script tools, and merge the default registry (from
+      #    teller) on top
       # 2. Merge built-in turnkey tools (tk)
       # 3. Merge user registryExtensions on top (versions are additive, default
       #    overrides; a flat package is a version named "default" and overrides)
@@ -260,7 +268,11 @@ in
           cfg.registry
         else
           # Default + builtins + user extensions with proper merging
-          mergeRegistries (mergeRegistries defaultRegistry builtinExtensions) cfg.registryExtensions
+          lib.foldl' mergeRegistries scriptTools [
+            defaultRegistry
+            builtinExtensions
+            cfg.registryExtensions
+          ]
       );
 
       # The pinned buck2 release, from turnkey's own registry (never the
