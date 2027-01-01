@@ -247,6 +247,10 @@ pkgs = import nixpkgs {
 
 Dependency generators (`godeps-gen`, `rustdeps-gen`, etc.) are **not** in the registry. They're internal turnkey tools that are automatically included when the corresponding language is enabled.
 
+## Script Tools
+
+The flake-parts module puts `bash`, `coreutils`, `gawk`, `gnugrep` and `gnused` from the consumer's nixpkgs underneath the default registry, as it adds `tk` on top. The C++ toolchain runs the prelude's own scripts on them (`nix/buck2/mappings.nix`). An entry of the same name in the registry or in `registryExtensions` wins. A complete override (`turnkey.toolchains.registry`) must supply them.
+
 ## Adding to Default Registry
 
 To add a new standard toolchain, contribute to [teller](https://github.com/firefly-engineering/teller)'s `registry/default.nix`.

@@ -2,6 +2,17 @@
 
 What changes when a project moves to a newer turnkey, and what to do about it.
 
+## The C++ toolchain needs shell tools from the registry
+
+The C++ toolchain, which the Go and Rust ones need too, now names the shell
+tools its symbol and SONAME extraction scripts run on by store path. They come
+from the registry entries `bash`, `coreutils`, `gawk`, `gnugrep` and `gnused`,
+which turnkey adds to the registry it builds.
+
+- **A project that replaces the whole registry** (`turnkey.toolchains.registry`)
+  must add them, for example `bash = pkgs.bash;`. Without one, evaluation fails
+  and names it. `registryExtensions` and `tellerRegistry` need no change.
+
 ## Python distributions are their locked wheels
 
 Each pydeps distribution is now its locked pure (`py3-none-any`) wheel,

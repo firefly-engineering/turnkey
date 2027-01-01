@@ -185,6 +185,15 @@ in
             objdump = "${bin}/objdump";
             ranlib = "${bin}/ranlib";
             strip = "${bin}/strip";
+            # What the prelude's own scripts run on (symbol and SONAME
+            # extraction)
+            bash = "${tool registry "bash"}/bin/bash";
+            script_path = map (name: "${tool registry name}/bin") [
+              "coreutils"
+              "gawk"
+              "gnugrep"
+              "gnused"
+            ];
             link_flags = [
               # Where clang finds the lld that the prelude's -fuse-ld=lld
               # asks for on Linux, which it otherwise looks up on PATH
