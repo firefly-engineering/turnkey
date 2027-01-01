@@ -358,14 +358,15 @@
 
           # A registry entry's versions are evaluated only when selected: a
           # broken one, from teller, toolbox or registryExtensions, must not
-          # fail a shell that selects another. Checked at evaluation, through
-          # a consumer's flake and both modules' options.
+          # fail a shell that selects another. Also how registryExtensions
+          # merges over the registry. Checked at evaluation, through a
+          # consumer's flake and both modules' options.
           checks.registry-laziness =
             let
               broken = throw "registry laziness: an unselected version was evaluated";
               package = name: pkgs.emptyDirectory // { inherit name; };
-              consumerShell =
-                toolchains:
+              consumerShellFor =
+                declarationFile: toolchains:
                 (flake-parts.lib.evalFlakeModule { inherit inputs; } {
                   imports = [
                     inputs.devenv.flakeModule
@@ -373,10 +374,11 @@
                   ];
                   systems = [ system ];
                   perSystem.turnkey.toolchains = toolchains // {
-                    declarationFiles.default = ./nix/lib/testdata/declares-go.toml;
+                    declarationFiles.default = declarationFile;
                     wrapNativeTools = false;
                   };
                 }).config.allSystems.${system}.devenv.shells.default;
+              consumerShell = consumerShellFor ./nix/lib/testdata/declares-go.toml;
               # Which of the check's stand-in packages the shell gets
               resolved =
                 shell:
@@ -420,7 +422,41 @@
                   default = lib.mkIf false "added";
                 };
               };
+              # A flat package over a versioned entry is its new default
+              flatExtension = {
+                tellerRegistry = base;
+                registryExtensions.go = package "flat";
+              };
+              flatOver = consumerShell flatExtension;
+              flatOverPinned = consumerShellFor ./nix/lib/testdata/declares-go-pinned-good.toml flatExtension;
+              # A flat base entry is the default until an extension names one
+              overFlat = consumerShell {
+                tellerRegistry.go = package "flat";
+                registryExtensions.go.versions.added = package "added";
+              };
+              # A new toolchain has nothing to take a default from
+              noDefault = consumerShell {
+                tellerRegistry = { };
+                registryExtensions.go.versions.added = package "added";
+              };
             in
+            assert lib.assertMsg (
+              resolved flatOver == [ "flat" ]
+            ) "registry merge: a flat package in registryExtensions doesn't override the default";
+            assert lib.assertMsg (
+              resolved flatOverPinned == [ "good" ]
+            ) "registry merge: a flat package in registryExtensions drops the base entry's versions";
+            assert lib.assertMsg (
+              resolved overFlat == [ "flat" ]
+              &&
+                builtins.attrNames overFlat.turnkey.registry.go.versions == [
+                  "added"
+                  "default"
+                ]
+            ) "registry merge: versions without a default over a flat entry don't keep it as the default";
+            assert lib.assertMsg (
+              !(builtins.tryEval (resolved noDefault)).success
+            ) "registry merge: a new toolchain without a default doesn't fail";
             assert lib.assertMsg (
               resolved overridden == [ "good" ]
             ) "registry laziness: an entry in registry doesn't resolve to its default";
