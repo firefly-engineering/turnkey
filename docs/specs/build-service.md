@@ -73,7 +73,7 @@ Incremental builds actually running for turnkey repos on GitHub. The **build ser
 
 - genrules that are neither `local_only` nor `prefer_local`, which upstream deliberately keeps out of the cache;
 - clippy;
-- C and C++ links and archives, and the stripping and symbol-extraction steps around them. This is intentional: upstream keeps these large outputs out of the cache, and a client-computed result is only ever written to its owner's developer bubble. A target can opt in with `allow_cache_upload = True` on `cxx_binary` (the link), or `archive_allow_cache_upload = True` on `cxx_library` (the archive). The link of a `cxx_test` (where `allow_cache_upload` reaches only the compiles), a library's shared link and the strip steps have no opt-in;
+- C and C++ links and archives, and the stripping and symbol-extraction steps around them. This is intentional: upstream keeps these large outputs out of the cache, and a client-computed result is only ever written to its owner's developer bubble. A target can opt in with `allow_cache_upload = True` on `cxx_binary` or `cxx_test` (the link), or `archive_allow_cache_upload = True` on `cxx_library` (the archive). A library's shared link and the strip steps have no opt-in;
 - incremental Rust compiles.
 
 **Supersedes** the per-action store-path discovery and the client's submit-and-retry from [How do remote-execution workers get Nix store paths on demand?](https://github.com/firefly-engineering/turnkey/issues/63); its signature-checking fetcher, per-instance cache and non-root sandbox uid still stand.

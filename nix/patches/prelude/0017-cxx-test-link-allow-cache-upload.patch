@@ -1,0 +1,18 @@
+cxx_test: let the target's allow_cache_upload reach its link.
+
+cxx_test never passed the attribute on as the executable's upload preference,
+so it reached only the compiles and a link run on the client was never
+uploaded. It now follows cxx_binary: uploaded only if the target sets
+`allow_cache_upload = True` and the execution platform allows uploads
+(docs/specs/build-service.md).
+
+--- a/cxx/cxx.bzl
++++ b/cxx/cxx.bzl
+@@ -1045,6 +1045,7 @@
+         link_group_info = link_group_info,
+         auto_link_group_specs = get_auto_link_group_specs(ctx, link_group_info),
+         prefer_stripped_objects = ctx.attrs.prefer_stripped_objects,
++        exe_allow_cache_upload = cxx_attrs_get_allow_cache_upload(ctx.attrs),
+         extra_link_roots = linkables(ctx.attrs.link_group_deps),
+         compiler_flags = ctx.attrs.compiler_flags,
+         lang_compiler_flags = ctx.attrs.lang_compiler_flags,
