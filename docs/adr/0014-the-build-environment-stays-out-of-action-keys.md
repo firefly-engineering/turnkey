@@ -16,4 +16,5 @@ Decided in [What does the executor need from an action to run it?](https://githu
 ## Consequences
 
 - **Rules must reach tools by store path.** An undeclared `PATH` lookup gives an action a key that two environments share. This is the same discipline local execution already needs (G1, G2, and the daemon-environment rules), and [Verify action keys match across machines (G10)](https://github.com/firefly-engineering/turnkey/issues/55) is where a violation shows.
+- **`/bin/sh` is the one exception.** The executor contract promises a POSIX `sh` there, and an action may name it although no key covers it ([Does the executor contract promise /bin/sh?](https://github.com/firefly-engineering/turnkey/issues/323)). Giving rules a store-path shell instead would mean patching every `/bin/sh` user, upstream ones included. The cost: a shell change in the executor image, or a difference between two hosts' shells, re-keys nothing, so scripts run by it stay within POSIX.
 - **A shared result is only as honest as the rule that keyed it.** A rule that escapes the discipline can serve one environment's output to another.
