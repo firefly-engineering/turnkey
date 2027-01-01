@@ -16,9 +16,6 @@ let
   cfg = config.turnkey;
   buck2Cfg = cfg.buck2;
 
-  # Teller lib for registry resolution (injected via flake-parts module)
-  turnkeyLib = cfg.tellerLib;
-
   languages = import ../../buck2/languages.nix { inherit pkgs lib; };
 
   # The deps rules tk sync runs, as buck2.nix writes them into
@@ -32,8 +29,9 @@ let
       }).rules;
   ruleNames = map (rule: rule.name) syncRules;
 
-  # turnkey's tk, from the registry (it is built in), or whatever tk is on PATH
-  tk = if cfg.registry ? tk then "${turnkeyLib.resolveTool cfg.registry "tk" { }}/bin/tk" else "tk";
+  # turnkey's tk, from the registry (it is built in) at the version
+  # toolchain.toml declares, or whatever tk is on PATH
+  tk = if cfg.registry ? tk then "${buck2Cfg.toolchainsCell.resolvedRegistry.tk}/bin/tk" else "tk";
 
   # Helper functions (always included)
   helperFunctions = ''
