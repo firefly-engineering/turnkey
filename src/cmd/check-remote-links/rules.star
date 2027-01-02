@@ -1,4 +1,6 @@
-load("@prelude//:rules.bzl", "cxx_binary", "cxx_library", "cxx_python_extension", "prebuilt_cxx_library", "python_binary", "rust_binary", "rust_library", "rust_test")
+load("@prelude//:rules.bzl", "command_alias", "cxx_binary", "cxx_library", "cxx_python_extension", "filegroup", "genrule", "prebuilt_cxx_library", "python_binary", "rust_binary", "rust_library", "rust_test", "sh_binary")
+load("@prelude//rust:cargo_buildscript.bzl", "buildscript_run")
+load("@prelude//typescript:typescript.bzl", "typescript_binary")
 
 python_binary(
     name = "check-remote-links",
@@ -44,6 +46,89 @@ rust_binary(
 rust_test(
     name = "rust-test",
     srcs = ["main.rs"],
+)
+
+genrule(
+    name = "genrule",
+    srcs = ["greet.txt"],
+    out = "greeting.txt",
+    cmd = "mkdir -p $TMP/work && sed s/NAME/genrule/ $SRCS > $TMP/work/greeting && cp $TMP/work/greeting $OUT",
+)
+
+# Its PATH replaces the basic tools, for its own command only
+genrule(
+    name = "own-path-genrule",
+    out = "greeting.txt",
+    cmd = "echo $PATH > $OUT",
+    env = {"PATH": "/nowhere"},
+)
+
+python_binary(
+    name = "python-binary",
+    main = "main.py",
+)
+
+genrule(
+    name = "python-binary-genrule",
+    out = "greeting.txt",
+    cmd = "$(exe :python-binary) > $OUT",
+)
+
+sh_binary(
+    name = "greet",
+    main = "greet.sh",
+    resources = ["greet.txt"],
+)
+
+genrule(
+    name = "sh-binary-genrule",
+    out = "greeting.txt",
+    cmd = "$(exe :greet) > $OUT",
+)
+
+# With an env, it runs through its script
+command_alias(
+    name = "greet-alias",
+    env = {"NAME": "alias"},
+    exe = ":greet",
+)
+
+genrule(
+    name = "command-alias-genrule",
+    out = "greeting.txt",
+    cmd = "$(exe :greet-alias) > $OUT",
+)
+
+# With npm dependencies, tsc runs from a script, and so does the layout of
+# each package's node_modules
+typescript_binary(
+    name = "typescript-binary",
+    srcs = ["main.ts"],
+    main = "main.ts",
+    npm_deps = [
+        "jsdeps//:@types/lodash",
+        "jsdeps//:lodash",
+    ],
+)
+
+rust_binary(
+    name = "build-script",
+    srcs = ["build.rs"],
+    crate_root = "build.rs",
+)
+
+filegroup(
+    name = "build-script-manifest",
+    srcs = ["build.rs"],
+)
+
+# Its build script runs the compiler shims
+buildscript_run(
+    name = "build-script-run",
+    buildscript_rule = ":build-script",
+    manifest_dir = ":build-script-manifest",
+    package_name = "check-remote-links",
+    version = "0.0.0",
 )
 
 # For the targets below: they rely on ELF, and only Linux has a remote executor

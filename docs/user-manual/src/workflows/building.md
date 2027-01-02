@@ -58,6 +58,43 @@ To find the output path for a specific target:
 tk build //path/to:target --show-output
 ```
 
+## Tools a genrule Can Call
+
+A `genrule` command runs in bash with a fixed `PATH`, the same on every machine
+and on the remote executor. It can call these by name:
+
+| Package | For example |
+|---|---|
+| bash | `bash` |
+| coreutils | `cp`, `mkdir`, `cat`, `sort`, `sha256sum` |
+| diffutils | `diff`, `cmp` |
+| findutils | `find`, `xargs` |
+| gawk | `awk` |
+| gnugrep | `grep` |
+| gnused | `sed` |
+
+These are the GNU versions on macOS too. Nothing else from the dev shell is on
+the `PATH`, `python3`, `jq`, `tar` and `git` included. Name another tool as a
+target, which also makes it an input:
+
+```python
+genrule(
+    name = "config",
+    srcs = ["config.in"],
+    out = "config.json",
+    cmd = "$(exe //tools:render) $SRCS > $OUT",
+)
+```
+
+A target can replace the `PATH` with its own `env = {"PATH": "..."}`. The
+command then finds only what that `PATH` has, without the tools above, and its
+directories must be store paths, or a remote build won't have them.
+
+The scripts that `sh_binary` and `command_alias` write put the same tools ahead
+of the `PATH` they inherit, so under `tk run` your script still finds yours. The
+first line of your own script is yours: `#!/usr/bin/env bash` works locally but
+not on the remote executor, which has `/bin/sh` only.
+
 ## Skipping Sync
 
 If you know dependencies haven't changed:

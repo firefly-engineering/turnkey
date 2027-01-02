@@ -12,6 +12,7 @@ Supports two test modes:
 """
 
 load("@prelude//test_caching:test_caching.bzl", "test_caching_kwargs")
+load("@prelude//utils:script_shell.bzl", "get_rule_script_shell", "script_shell_attrs")
 load(":providers.bzl", "JsonnetLibraryInfo", "JsonnetToolchainInfo")
 
 def _jsonnet_test_impl(ctx: AnalysisContext) -> list[Provider]:
@@ -75,8 +76,7 @@ def _jsonnet_test_impl(ctx: AnalysisContext) -> list[Provider]:
     # Determine test mode based on whether golden file is provided
     if ctx.attrs.golden:
         # Golden file mode: compare output to expected
-        script_content = """#!/usr/bin/env bash
-set -euo pipefail
+        script_content = """set -euo pipefail
 
 JSONNET="$1"
 SRCS="$2"
@@ -108,8 +108,7 @@ fi
         )
     else:
         # Assertion mode: just compile and check for errors
-        script_content = """#!/usr/bin/env bash
-set -euo pipefail
+        script_content = """set -euo pipefail
 
 JSONNET="$1"
 SRCS="$2"
@@ -133,7 +132,7 @@ fi
 
     ctx.actions.write(
         test_script,
-        script_content,
+        get_rule_script_shell(ctx).header + [script_content],
         is_executable = True,
     )
 
@@ -153,7 +152,7 @@ fi
     return [
         DefaultInfo(),
         # Cacheable: every input reaches jsonnet through the staged sources,
-        # and the script's tools come from the pinned PATH.
+        # and the script names its tools' store paths.
         ExternalRunnerTestInfo(**test_caching_kwargs({
             "type": "jsonnet",
             "command": [test_cmd],
@@ -193,7 +192,7 @@ jsonnet_test = rule(
             default = "toolchains//:jsonnet",
             providers = [JsonnetToolchainInfo],
         ),
-    },
+    } | script_shell_attrs(),
     doc = """Tests Jsonnet files using assertions or golden file comparison.
 
 Two test modes are supported:

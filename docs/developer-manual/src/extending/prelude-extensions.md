@@ -354,9 +354,16 @@ another executor config, chosen by one buckconfig value,
   keeps C and C++ links and archives, and the `rustc` action that links a Rust
   binary, on the client; a prelude patch leaves them to the platform. A C++
   target gets a local link with `link_execution_preference = "local"`.
-- **The C++ rules' symbol and SONAME scripts use store paths.** The toolchain's
-  `bash` runs them, with its `script_path` as their declared `PATH`. Both come
-  from the registry's `bash`, `coreutils`, `gawk`, `gnugrep` and `gnused`.
+- **Genrules and rule scripts use store paths.** This covers the rules
+  turnkey's toolchains serve, not upstream's for other languages, such as
+  JavaScript bundles. The genrule and C++ toolchains each have a `bash` and a `script_path`, from the registry's `bash`,
+  `coreutils`, `diffutils`, `findutils`, `gawk`, `gnugrep` and `gnused`. An
+  action that runs bash itself declares `script_path` as its `PATH`. A script
+  launched by its own path names that bash in its first line, and puts
+  `script_path` ahead of the `PATH` it inherits. A rule that writes a script
+  adds `script_shell_attrs()` to its attributes and starts the script with
+  `get_rule_script_shell(ctx).header`, both from
+  `@prelude//utils:script_shell.bzl`; never with `#!/usr/bin/env bash`.
 - **The switch is explicit.** `[buck2_re_client]` says where a service is, not
   that builds use it: the test result cache writes that section too.
 - **The output paths don't change.** The platform keeps upstream's label and
@@ -395,10 +402,10 @@ After changing the platform, compare what buck2 sees with this table:
 python3 src/cmd/check-execution-platform/__main__.py
 ```
 
-To see where links, archives, strips and the scripts that extract symbols and
-SONAMEs really run, build a few C++, Rust and Python targets against a
-throwaway executor on this machine (Linux only). Its sandbox
-has no `PATH`, so it also catches a tool that isn't named by store path:
+To see where links, archives, strips, genrules and the rules' shell scripts
+really run, build a few targets against a throwaway executor on this machine
+(Linux only). Its sandbox has no `PATH` and no `/usr/bin/env`, so it also
+catches a tool that isn't named by store path:
 
 ```bash
 python3 src/cmd/check-remote-links/__main__.py

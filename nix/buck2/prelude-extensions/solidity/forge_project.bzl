@@ -29,6 +29,7 @@ caller's FOUNDRY_* or DAPP_* variables or ~/.foundry config: the declared
 inputs are all it reads.
 """
 
+load("@prelude//utils:script_shell.bzl", "get_rule_script_shell", "script_shell_attrs")
 load(":providers.bzl", "SolidityLibraryInfo", "SolidityToolchainInfo")
 
 # The script every Solidity forge action runs:
@@ -43,8 +44,7 @@ load(":providers.bzl", "SolidityLibraryInfo", "SolidityToolchainInfo")
 # The out dir does not keep forge's build-info: forge names those files after
 # the project's absolute path, a fresh $WORK_DIR in every action, so they would
 # make the output, and the digest of every action reading it, differ per build.
-_FORGE_SCRIPT = """#!/usr/bin/env bash
-set -euo pipefail
+_FORGE_SCRIPT = """set -euo pipefail
 
 FORGE="$1"
 SOLC="$2"
@@ -100,7 +100,7 @@ rm -rf "$OUT_DIR/build-info"
 """
 
 def forge_config_attrs() -> dict:
-    """The attrs that give a Solidity rule its forge project.
+    """The attrs that give a Solidity rule its forge project and script shell.
 
     The macros in solidity.bzl set them from .buckconfig's [solidity], which
     turnkey generates.
@@ -124,7 +124,7 @@ def forge_config_attrs() -> dict:
             default = None,
             doc = "Where the soldeps bundle is staged, relative to the repository root: the soldeps cell link, which the root remappings.txt targets. Required with `soldeps`.",
         ),
-    }
+    } | script_shell_attrs()
 
 def _repo_path(package: str, name: str) -> str:
     """The repository-relative path of `name` in a root-cell `package`."""
@@ -182,7 +182,7 @@ def forge_command(
     if not toolchain.forge:
         fail("Solidity toolchain does not have forge configured. Required for {}.".format(ctx.label))
 
-    script = ctx.actions.write("forge.sh", _FORGE_SCRIPT, is_executable = True)
+    script = ctx.actions.write("forge.sh", get_rule_script_shell(ctx).header + [_FORGE_SCRIPT], is_executable = True)
 
     staged = _staged_config(ctx) | inputs.transitive_srcs
     stage_args = []

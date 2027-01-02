@@ -5,6 +5,7 @@
 
 """Solidity contract rule implementation."""
 
+load("@prelude//utils:script_shell.bzl", "get_rule_script_shell", "script_shell_attrs")
 load(":providers.bzl", "SolidityContractInfo", "SolidityLibraryInfo", "SolidityToolchainInfo")
 
 def _solidity_contract_impl(ctx: AnalysisContext) -> list[Provider]:
@@ -35,8 +36,7 @@ def _solidity_contract_impl(ctx: AnalysisContext) -> list[Provider]:
     # unprefixed hex and the raw metadata string.
     extract_script = ctx.actions.write(
         "extract.sh",
-        """#!/usr/bin/env bash
-set -euo pipefail
+        get_rule_script_shell(ctx).header + ["""set -euo pipefail
 
 JQ="$1"
 ARTIFACTS_DIR="$2"
@@ -71,7 +71,7 @@ fi
 "$JQ" -j '.bytecode.object | ltrimstr("0x")' "$ARTIFACT" > "$BIN_OUT"
 "$JQ" -j '.deployedBytecode.object | ltrimstr("0x")' "$ARTIFACT" > "$BIN_RUNTIME_OUT"
 "$JQ" -ej '.rawMetadata' "$ARTIFACT" > "$METADATA_OUT"
-""",
+"""],
         is_executable = True,
     )
 
@@ -118,6 +118,6 @@ solidity_contract = rule(
             default = "toolchains//:solc",
             providers = [SolidityToolchainInfo],
         ),
-    },
+    } | script_shell_attrs(),
     doc = "Extracts a specific contract's artifacts (ABI, bytecode) from a compiled solidity_library.",
 )

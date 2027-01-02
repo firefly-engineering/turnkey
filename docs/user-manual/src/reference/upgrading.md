@@ -2,6 +2,18 @@
 
 What changes when a project moves to a newer turnkey, and what to do about it.
 
+## A genrule no longer sees the dev shell's PATH
+
+A `genrule` command now gets a fixed `PATH`: bash, coreutils, diffutils,
+findutils, gawk, gnugrep and gnused, by store path
+([Tools a genrule Can Call](../workflows/building.md#tools-a-genrule-can-call)).
+
+- **A command that calls anything else by name** (`python3`, `jq`, `tar`, ...)
+  fails with `command not found`. Call the tool with `$(exe //some:target)`, or
+  set the target's `env = {"PATH": "..."}`.
+- On macOS, `sed`, `grep`, `awk` and the others are the GNU versions, not the
+  system's. `sed -i ''`, for one, becomes `sed -i`.
+
 ## A shell can't override the registry
 
 Defining `turnkey.registry` or `turnkey.tellerLib` on a shell
@@ -13,12 +25,12 @@ the shell's packages, but not its Buck2 toolchains.
   shell. Shells that need different versions pin them in their
   `toolchain.toml`, from versions added with `registryExtensions`.
 
-## The C++ toolchain needs shell tools from the registry
+## The Buck2 toolchains need shell tools from the registry
 
-The C++ toolchain, which the Go and Rust ones need too, now names the shell
-tools its symbol and SONAME extraction scripts run on by store path. They come
-from the registry entries `bash`, `coreutils`, `gawk`, `gnugrep` and `gnused`,
-which turnkey adds to the registry it builds.
+The genrule toolchain, which every project has, and the C++ one name the shell
+tools that genrules and the rules' own scripts run on by store path. They come
+from the registry entries `bash`, `coreutils`, `diffutils`, `findutils`, `gawk`,
+`gnugrep` and `gnused`, which turnkey adds to the registry it builds.
 
 - **A project that replaces the whole registry** (`turnkey.toolchains.registry`)
   must add them, for example `bash = pkgs.bash;`. Without one, evaluation fails

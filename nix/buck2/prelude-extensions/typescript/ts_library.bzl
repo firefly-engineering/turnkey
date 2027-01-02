@@ -5,6 +5,7 @@
 
 """TypeScript library rule implementation."""
 
+load("@prelude//utils:script_shell.bzl", "script_shell_attrs")
 load("@prelude//utils:utils.bzl", "flatten")
 load(":compile.bzl", "compile_with_npm_deps")
 load(":npm.bzl", "NpmPackageInfo")
@@ -143,6 +144,6 @@ typescript_library = rule(
             default = "toolchains//:typescript",
             providers = [TypeScriptToolchainInfo],
         ),
-    },
+    } | script_shell_attrs(),
     doc = "Compiles TypeScript sources to JavaScript.",
 )

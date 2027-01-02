@@ -725,9 +725,27 @@
                     objcopy = "/nix/store/stand-in-clang/bin/objcopy",
                     objdump = "/nix/store/stand-in-clang/bin/objdump",
                     ranlib = "/nix/store/stand-in-clang/bin/ranlib",
-                    script_path = ["/nix/store/stand-in-coreutils/bin","/nix/store/stand-in-gawk/bin","/nix/store/stand-in-gnugrep/bin","/nix/store/stand-in-gnused/bin"],
+                    script_path = ["/nix/store/stand-in-bash/bin","/nix/store/stand-in-coreutils/bin","/nix/store/stand-in-diffutils/bin","/nix/store/stand-in-findutils/bin","/nix/store/stand-in-gawk/bin","/nix/store/stand-in-gnugrep/bin","/nix/store/stand-in-gnused/bin"],
                     strip = "/nix/store/stand-in-clang/bin/strip",
                 )'' cxxCell.buckFile;
+              # Every cell's genrule target, which the rules that write shell
+              # scripts read too, names bash and the basic tools by store path
+              runsScriptsByStorePath = lib.hasInfix ''
+                system_genrule_toolchain(
+                    name = "genrule",
+                    visibility = ["PUBLIC"],
+                    bash = "/nix/store/stand-in-bash/bin/bash",
+                    script_path = ["/nix/store/stand-in-bash/bin","/nix/store/stand-in-coreutils/bin","/nix/store/stand-in-diffutils/bin","/nix/store/stand-in-findutils/bin","/nix/store/stand-in-gawk/bin","/nix/store/stand-in-gnugrep/bin","/nix/store/stand-in-gnused/bin"],
+                )'' (toolchainsCell { declaredToolchains = { }; }).buckFile;
+              # turnkey's own rules whose scripts start through a path the
+              # executor lacks, instead of get_rule_script_shell's header
+              rulesOffStorePaths = lib.filter (
+                file:
+                let
+                  text = builtins.readFile file;
+                in
+                lib.hasInfix "/usr/bin/env" text || lib.hasInfix "/bin/bash" text
+              ) (lib.filesystem.listFilesRecursive ./nix/buck2/prelude-extensions);
               # With the cell package's firstExisting standing in as "the
               # last candidate", the Rust target's clippy-driver is the
               # clippy entry's: it is a candidate after the entry's own
@@ -935,6 +953,10 @@
             ) "toolchains cell: a Rust toolchain doesn't run its registry entry's tools by store path";
             assert lib.assertMsg runsCxxByStorePath
               "toolchains cell: the C++ toolchain doesn't run its registry entries' tools by store path";
+            assert lib.assertMsg runsScriptsByStorePath
+              "toolchains cell: the genrule toolchain doesn't run its registry entries' tools by store path";
+            assert lib.assertMsg (rulesOffStorePaths == [ ])
+              "prelude: ${toString rulesOffStorePaths} must start scripts with get_rule_script_shell's header (@prelude//utils:script_shell.bzl)";
             assert lib.assertMsg
               (lib.hasInfix ''clippy_driver = "/nix/store/stand-in-clippy/bin/clippy-driver"'' clippyFallbackCell.buckFile)
               "toolchains cell: the Rust toolchain's clippy-driver can't come from the clippy registry entry";
