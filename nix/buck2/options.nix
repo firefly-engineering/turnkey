@@ -640,7 +640,8 @@ in
         default = false;
         description = ''
           Add a pre-commit hook that validates all source files are covered by
-          Buck2 targets in rules.star files.
+          Buck2 targets in rules.star files. Cargo build scripts (a build.rs
+          beside a Cargo.toml) are exempt, as are __init__.py files.
         '';
       };
 

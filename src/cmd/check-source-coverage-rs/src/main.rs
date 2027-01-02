@@ -80,6 +80,12 @@ fn is_excluded_file(path: &Path) -> bool {
     }
 }
 
+/// A `build.rs` at a Cargo package root is a Cargo build script, which Buck2
+/// never runs. Elsewhere the name is an ordinary module.
+fn is_cargo_build_script(path: &Path) -> bool {
+    path.file_name() == Some("build.rs".as_ref()) && path.with_file_name("Cargo.toml").is_file()
+}
+
 fn find_all_source_files(scope_dir: &Path) -> HashSet<PathBuf> {
     let mut files = HashSet::new();
 
@@ -96,7 +102,11 @@ fn find_all_source_files(scope_dir: &Path) -> HashSet<PathBuf> {
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
-        if path.is_file() && is_source_file(path) && !is_excluded_file(path) {
+        if path.is_file()
+            && is_source_file(path)
+            && !is_excluded_file(path)
+            && !is_cargo_build_script(path)
+        {
             files.insert(path.to_path_buf());
         }
     }
@@ -430,6 +440,21 @@ mod tests {
 
         let files = find_all_source_files(dir.path());
         assert_eq!(rel(dir.path(), &files), vec!["py/mod.py", "src/lib.rs"]);
+    }
+
+    #[test]
+    fn source_walk_skips_build_scripts_at_cargo_package_roots_only() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "pkg/Cargo.toml", "");
+        write(dir.path(), "pkg/build.rs", "");
+        write(dir.path(), "pkg/src/build.rs", "");
+        write(dir.path(), "loose/build.rs", "");
+
+        let files = find_all_source_files(dir.path());
+        assert_eq!(
+            rel(dir.path(), &files),
+            vec!["loose/build.rs", "pkg/src/build.rs"]
+        );
     }
 
     #[test]
