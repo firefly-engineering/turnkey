@@ -59,9 +59,6 @@ cxx_binary(
         ("greeting", [(":greeting", "node", None)]),
     ],
     link_style = "static",
-    # The prelude asks the executable for the link group's weak undefined
-    # symbols too, and nothing defines the C runtime's
-    linker_flags = ["-Wl,-z,undefs"],
     deps = [":greeting"],
 )
 
