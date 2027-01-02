@@ -442,9 +442,9 @@ in
           );
 
           turnkey = {
-            registry = lib.mkDefault registry;
+            inherit registry;
             declarationFile = declarationFile;
-            tellerLib = lib.mkDefault turnkeyLib;
+            tellerLib = turnkeyLib;
             inherit turnkeySources;
 
             # The Buck2 options as the consumer set them (nix/buck2/options.nix),

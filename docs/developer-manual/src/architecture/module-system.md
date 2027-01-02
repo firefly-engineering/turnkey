@@ -36,7 +36,8 @@ Receives configuration from flake-parts:
 options.turnkey = {
   enable = mkOption { type = types.bool; };
   declarationFile = mkOption { type = types.path; };
-  registry = mkOption { type = types.lazyAttrsOf types.package; };
+  # Set by flake-parts only: defining it on a shell is an error
+  registry = mkOption { type = registryType; readOnly = true; internal = true; };
 };
 
 config = lib.mkIf cfg.enable {

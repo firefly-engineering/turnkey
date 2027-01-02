@@ -35,19 +35,29 @@ in
       description = "Path to toolchain.toml declaration file for this shell";
     };
 
+    # registry and tellerLib are the flake-level ones: the flake-parts module
+    # builds the toolchains cell from those, so a shell can't have its own.
+    # readOnly, and no default (which would count as a definition), make
+    # defining either on a shell an error.
     registry = lib.mkOption {
       type = registryType;
-      default = { };
+      readOnly = true;
+      internal = true;
       description = ''
-        Versioned registry mapping toolchain names to version sets.
-        Each entry has the structure: { versions = { "<ver>" = <pkg>; }; default = "<ver>"; }
+        Versioned registry mapping toolchain names to version sets, set by the
+        flake-parts module. Configure it with turnkey.toolchains.registry,
+        registryExtensions or tellerRegistry.
       '';
     };
 
     tellerLib = lib.mkOption {
       type = lib.types.anything;
+      readOnly = true;
       internal = true;
-      description = "Teller library (injected by flake-parts module).";
+      description = ''
+        Teller library, set by the flake-parts module. Configure it with
+        turnkey.toolchains.tellerLib.
+      '';
     };
 
     turnkeySources = lib.mkOption {
